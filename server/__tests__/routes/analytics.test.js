@@ -103,7 +103,7 @@ describe("Analytics Routes Integration Tests", () => {
       applicationCount: 1
     });
 
-    const student4 = await User.create({
+    await User.create({
       name: "S4",
       email: "s4@clg.com",
       passwordHash: "x",
