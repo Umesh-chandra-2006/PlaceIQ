@@ -1,9 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const multer = require("multer");
-const { parse } = require("csv-parse");
-const fs = require("fs");
-const bcrypt = require("bcryptjs");
+const { parse } = require("csv-parse/sync");
 
 const College = require("../models/College");
 const Batch = require("../models/Batch");
@@ -13,8 +11,77 @@ const { requireRole } = require("../middleware/requireRole");
 
 const paginate = require("../middleware/paginate");
 const { logAudit } = require("../middleware/auditLogger");
+const { PLACEMENT_STATUSES, ACADEMIC_FIELDS } = require("../config/constants");
+const { parseAcademicInput, applyAcademicValues, isBlank } = require("../services/academics");
+const { issueInvite, sendInviteEmail, unusablePasswordHash } = require("../services/invite");
+const { isEmailConfigured } = require("../services/notify");
+const { getClientOrigin } = require("../utils/clientOrigin");
 
-const upload = multer({ dest: "uploads/" });
+const MAX_IMPORT_ROWS = 5000;
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 }, // 2MB is plenty for several thousand rows
+  fileFilter: (req, file, cb) => {
+    const isCsv = /\.csv$/i.test(file.originalname) || ["text/csv", "application/vnd.ms-excel"].includes(file.mimetype);
+    if (!isCsv) return cb(new Error("Please upload a .csv file"), false);
+    cb(null, true);
+  }
+});
+
+const uploadCsv = (req, res, next) => {
+  upload.single("file")(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message });
+    next();
+  });
+};
+
+// Normalised CSV header -> User field. Headers are lower-cased with
+// non-alphanumerics stripped, so "Roll Number", "rollNumber" and "RollNumber" all match.
+const CSV_HEADER_MAP = {
+  name: "name",
+  fullname: "name",
+  email: "email",
+  phone: "phone",
+  branch: "branch",
+  department: "department",
+  section: "section",
+  rollnumber: "rollNumber",
+  rollno: "rollNumber",
+  year: "year",
+  graduationyear: "year",
+  cgpa: "cgpa",
+  tenthpercent: "tenthPercent",
+  tenth: "tenthPercent",
+  twelfthpercent: "twelfthPercent",
+  twelfth: "twelfthPercent",
+  activebacklogs: "activeBacklogs",
+  backlogs: "backlogs",
+  totalbacklogs: "backlogs"
+};
+
+const normaliseHeader = (h) => String(h).toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Email invites after the response has been sent. Bulk imports can be large,
+ * so we don't hold the HTTP request open for SMTP round-trips.
+ * TODO: move to a job queue (BullMQ) once one exists.
+ */
+const sendInvitesInBackground = (entries, collegeName) => {
+  (async () => {
+    let sent = 0;
+    for (const { user, link } of entries) {
+      const result = await sendInviteEmail(user, link, collegeName);
+      if (result.sent) {
+        sent++;
+        await User.updateOne({ _id: user._id }, { inviteSentAt: new Date() });
+      }
+    }
+    console.log(`[INVITES] Sent ${sent}/${entries.length} student invites for ${collegeName}.`);
+  })().catch(err => console.error("[INVITES] Background invite sending failed:", err));
+};
 
 // @route   GET /api/batches
 // @desc    Get all batches for college
@@ -25,7 +92,7 @@ router.get("/", protect, requireRole("coordinator"), paginate(), async (req, res
       .sort({ createdAt: -1 })
       .skip(req.pagination.skip)
       .limit(req.pagination.limit);
-      
+
     res.json({
       total,
       page: req.pagination.page,
@@ -42,8 +109,10 @@ router.get("/", protect, requireRole("coordinator"), paginate(), async (req, res
 // @desc    Create a new batch
 router.post("/", protect, requireRole("coordinator"), async (req, res) => {
   try {
+    // Whitelist fields: studentIds are only ever added through import/provisioning.
+    const { name, branch, section, year, academicYear } = req.body;
     const batch = await Batch.create({
-      ...req.body,
+      name, branch, section, year, academicYear,
       collegeId: req.user.collegeId
     });
     await logAudit(req, "CREATE_BATCH", "Batch", batch._id, { name: batch.name });
@@ -59,12 +128,13 @@ router.get("/:id/students", protect, requireRole("coordinator"), paginate(), asy
   try {
     const batch = await Batch.findOne({ _id: req.params.id, collegeId: req.user.collegeId });
     if (!batch) return res.status(404).json({ error: "Batch not found" });
-    
-    let studentQuery = { _id: { $in: batch.studentIds } };
 
-    // Search by name, roll number, or email
+    let studentQuery = { _id: { $in: batch.studentIds }, collegeId: req.user.collegeId };
+
+    // Search by name, roll number, or email (escaped: user input is not a regex)
     if (req.query.search) {
-      const searchRegex = { $regex: req.query.search, $options: "i" };
+      const escaped = String(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const searchRegex = { $regex: escaped, $options: "i" };
       studentQuery.$or = [
         { name: searchRegex },
         { rollNumber: searchRegex },
@@ -82,7 +152,7 @@ router.get("/:id/students", protect, requireRole("coordinator"), paginate(), asy
 
     // Filter by department
     if (req.query.department) {
-      studentQuery.department = req.query.department;
+      studentQuery.department = String(req.query.department);
     }
 
     const total = await User.countDocuments(studentQuery);
@@ -104,196 +174,249 @@ router.get("/:id/students", protect, requireRole("coordinator"), paginate(), asy
 });
 
 // @route   POST /api/batches/:id/students
-// @desc    Upload CSV to bulk import students
-router.post("/:id/students", protect, requireRole("coordinator"), upload.single("file"), async (req, res) => {
+// @desc    Upload CSV to bulk import students. New students get an invite link
+//          (no shared default password). Existing students of this college are
+//          added to the batch and their academic fields are updated from the CSV.
+router.post("/:id/students", protect, requireRole("coordinator"), uploadCsv, async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: "No file uploaded" });
     }
 
     const batch = await Batch.findOne({ _id: req.params.id, collegeId: req.user.collegeId });
-    if (!batch) {
-      if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      return res.status(404).json({ error: "Batch not found" });
+    if (!batch) return res.status(404).json({ error: "Batch not found" });
+
+    const college = await College.findById(req.user.collegeId);
+    if (!college) return res.status(404).json({ error: "College not found." });
+
+    let rows;
+    try {
+      rows = parse(req.file.buffer, {
+        columns: headers => headers.map(h => CSV_HEADER_MAP[normaliseHeader(h)] || `_ignored_${normaliseHeader(h)}`),
+        skip_empty_lines: true,
+        trim: true,
+        bom: true
+      });
+    } catch (err) {
+      return res.status(400).json({ error: "Failed to parse CSV file: " + err.message });
     }
 
-    const results = [];
-    const stream = fs.createReadStream(req.file.path)
-      .pipe(parse({ columns: true, skip_empty_lines: true }));
+    if (rows.length === 0) return res.status(400).json({ error: "The CSV file has no data rows." });
+    if (rows.length > MAX_IMPORT_ROWS) {
+      return res.status(400).json({ error: `Too many rows (${rows.length}). Import at most ${MAX_IMPORT_ROWS} at a time.` });
+    }
 
-    stream.on("data", (data) => results.push(data));
+    const domain = `@${college.emailDomain.toLowerCase()}`;
+    const rowErrors = [];
+    const parsedRows = [];
+    const seenEmails = new Set();
 
-    stream.on("error", (err) => {
-      console.error("CSV Parse Error:", err);
-      if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      return res.status(400).json({ error: "Failed to parse CSV file: " + err.message });
+    rows.forEach((row, index) => {
+      const line = index + 2; // header is line 1
+      const email = (row.email || "").toLowerCase();
+      if (!email) return rowErrors.push({ line, error: "Missing email" });
+      if (!EMAIL_RE.test(email)) return rowErrors.push({ line, email, error: "Invalid email" });
+      if (!email.endsWith(domain)) return rowErrors.push({ line, email, error: `Email must end with ${domain}` });
+      if (seenEmails.has(email)) return rowErrors.push({ line, email, error: "Duplicate email in file" });
+      seenEmails.add(email);
+
+      const { values, errors } = parseAcademicInput(row, { cgpaScale: college.cgpaScale });
+      if (errors.length) return rowErrors.push({ line, email, error: errors.join(" ") });
+
+      parsedRows.push({ line, email, name: row.name, phone: row.phone, academics: values });
     });
 
-    stream.on("end", async () => {
-      try {
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+    const existingUsers = await User.find({ email: { $in: parsedRows.map(r => r.email) } });
+    const existingMap = new Map(existingUsers.map(u => [u.email.toLowerCase(), u]));
 
-        const college = await College.findById(req.user.collegeId);
-        if (!college) {
-          return res.status(404).json({ error: "College not found." });
+    const clientOrigin = getClientOrigin(req);
+    const toCreate = [];
+    const invites = [];
+    const toAddToBatch = [];
+    let updatedCount = 0;
+
+    for (const row of parsedRows) {
+      const existing = existingMap.get(row.email);
+      if (existing) {
+        if (!existing.collegeId || existing.collegeId.toString() !== req.user.collegeId.toString() || existing.role !== "student") {
+          rowErrors.push({ line: row.line, email: row.email, error: "Email belongs to another account" });
+          continue;
         }
-
-        const emails = results.map(row => (row.email || row.Email)).filter(Boolean);
-        const emailsLower = emails.map(e => e.toLowerCase());
-        const existingUsers = await User.find({ email: { $in: emailsLower } });
-        const existingMap = new Map(existingUsers.map(u => [u.email.toLowerCase(), u]));
-
-        const defaultHash = await bcrypt.hash("student123", 10);
-        
-        const studentsToCreate = [];
-        const studentsToAddToBatch = [];
-        let domainMismatchCount = 0;
-
-        // Track custom password hashes to execute them in parallel (if any)
-        const passwordHashPromises = [];
-        const rowIndexesWithCustomPassword = [];
-
-        for (let i = 0; i < results.length; i++) {
-          const row = results[i];
-          const email = row.email || row.Email;
-          if (!email) continue;
-          const emailLower = email.toLowerCase();
-
-          if (!emailLower.endsWith(`@${college.emailDomain.toLowerCase()}`)) {
-            console.warn(`[DOMAIN PREVENTED] Student ${email} does not belong to college domain ${college.emailDomain}`);
-            domainMismatchCount++;
-            continue;
-          }
-
-          const existingUser = existingMap.get(emailLower);
-          if (existingUser) {
-            if (existingUser.collegeId.toString() !== req.user.collegeId.toString()) {
-              console.warn(`[HIJACK PREVENTED] Student ${email} belongs to college ${existingUser.collegeId}, but coordinator is from college ${req.user.collegeId}`);
-              continue;
-            }
-            studentsToAddToBatch.push(existingUser);
-          } else {
-            const customPass = row.password || row.Password;
-            if (customPass && customPass !== "student123") {
-              passwordHashPromises.push(bcrypt.hash(customPass, 10));
-              rowIndexesWithCustomPassword.push(studentsToCreate.length); // track index in studentsToCreate
-            }
-            
-            studentsToCreate.push({
-              name: row.name || row.Name,
-              email: email,
-              passwordHash: defaultHash, // default hash for now, updated later if custom
-              role: "student",
-              isSetup: true,
-              collegeId: req.user.collegeId,
-              branch: row.branch || row.Branch,
-              department: row.department || row.Department,
-              section: row.section || row.Section || batch.section,
-              rollNumber: row.rollNumber || row.RollNumber,
-              year: row.year || row.Year || batch.year,
-              cgpa: row.cgpa || row.CGPA || 0,
-              tenthPercent: row.tenthPercent || row.TenthPercent || 0,
-              twelfthPercent: row.twelfthPercent || row.TwelfthPercent || 0,
-              activeBacklogs: row.activeBacklogs || row.ActiveBacklogs || 0,
-              backlogs: row.backlogs || row.Backlogs || 0,
-              phone: row.phone || row.Phone || ""
-            });
-          }
+        if (Object.keys(row.academics).length > 0) {
+          applyAcademicValues(existing, row.academics, { verify: true });
+          await existing.save();
+          updatedCount++;
         }
-
-        // Resolve custom password hashes in parallel
-        if (passwordHashPromises.length > 0) {
-          const customHashes = await Promise.all(passwordHashPromises);
-          for (let i = 0; i < customHashes.length; i++) {
-            const createIndex = rowIndexesWithCustomPassword[i];
-            studentsToCreate[createIndex].passwordHash = customHashes[i];
-          }
-        }
-
-        // Bulk insert new students
-        let createdUsers = [];
-        if (studentsToCreate.length > 0) {
-          createdUsers = await User.insertMany(studentsToCreate);
-        }
-
-        // Merge existing and created students
-        const allStudents = [...studentsToAddToBatch, ...createdUsers];
-        const newStudentsAdded = [];
-
-        for (const student of allStudents) {
-          if (!batch.studentIds.some(sid => sid.toString() === student._id.toString())) {
-            batch.studentIds.push(student._id);
-            newStudentsAdded.push(student);
-          }
-        }
-
-        await batch.save();
-        await logAudit(req, "IMPORT_STUDENTS", "Batch", batch._id, { count: newStudentsAdded.length });
-        
-        let message = `Imported ${newStudentsAdded.length} students`;
-        if (domainMismatchCount > 0) {
-          message += ` (${domainMismatchCount} skipped due to email domain mismatch)`;
-        }
-        res.json({ message, students: newStudentsAdded });
-      } catch (err) {
-        console.error("Error processing CSV records:", err);
-        if (!res.headersSent) {
-          res.status(500).json({ error: "Failed to process imported student data" });
-        }
+        toAddToBatch.push(existing);
+        continue;
       }
+
+      if (isBlank(row.name)) {
+        rowErrors.push({ line: row.line, email: row.email, error: "Missing name for new student" });
+        continue;
+      }
+
+      const student = new User({
+        name: row.name,
+        email: row.email,
+        phone: row.phone || "",
+        passwordHash: unusablePasswordHash(),
+        role: "student",
+        isSetup: false,
+        collegeId: req.user.collegeId
+      });
+      // Batch-level section/year fill in when the CSV doesn't specify them.
+      if (batch.section) row.academics.section = row.academics.section ?? batch.section;
+      if (batch.year) row.academics.year = row.academics.year ?? batch.year;
+      applyAcademicValues(student, row.academics, { verify: true });
+      const link = issueInvite(student, clientOrigin);
+      toCreate.push(student);
+      invites.push({ user: student, link });
+    }
+
+    const createdUsers = toCreate.length > 0 ? await User.insertMany(toCreate) : [];
+
+    const newlyAdded = [];
+    for (const student of [...toAddToBatch, ...createdUsers]) {
+      if (!batch.studentIds.some(sid => sid.toString() === student._id.toString())) {
+        batch.studentIds.push(student._id);
+        newlyAdded.push(student);
+      }
+    }
+    await batch.save();
+
+    const emailConfigured = isEmailConfigured();
+    if (emailConfigured && invites.length > 0) {
+      sendInvitesInBackground(invites, college.name);
+    }
+
+    await logAudit(req, "IMPORT_STUDENTS", "Batch", batch._id, {
+      created: createdUsers.length, updated: updatedCount, addedToBatch: newlyAdded.length, skipped: rowErrors.length
+    });
+
+    const parts = [`Created ${createdUsers.length} new student(s)`];
+    if (updatedCount) parts.push(`updated academic records for ${updatedCount}`);
+    parts.push(`added ${newlyAdded.length} to the batch`);
+    if (rowErrors.length) parts.push(`skipped ${rowErrors.length} row(s)`);
+
+    res.json({
+      message: parts.join(", ") + ".",
+      created: createdUsers.length,
+      updated: updatedCount,
+      addedToBatch: newlyAdded.length,
+      rowErrors,
+      emailConfigured,
+      invitesQueued: emailConfigured ? invites.length : 0,
+      students: newlyAdded
     });
   } catch (error) {
-    console.error(error);
-    if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-    res.status(500).json({ error: "Server error" });
+    console.error("Error importing students:", error);
+    res.status(500).json({ error: "Failed to process imported student data" });
   }
 });
 
 // @route   POST /api/batches/:id/students/single
-// @desc    Provision a single student under a batch (cohort)
+// @desc    Provision a single student under a batch (cohort) and send an invite
 router.post("/:id/students/single", protect, requireRole("coordinator"), async (req, res) => {
   try {
-    const { name, email, rollNumber, branch, year, cgpa, phone } = req.body;
+    const { name, phone } = req.body;
+    const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
     if (!name || !email) {
       return res.status(400).json({ error: "Name and email are required." });
+    }
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: "Please provide a valid email address." });
     }
 
     const batch = await Batch.findOne({ _id: req.params.id, collegeId: req.user.collegeId });
     if (!batch) return res.status(404).json({ error: "Batch not found" });
 
-    // Verify user doesn't already exist
+    const college = await College.findById(req.user.collegeId);
+    if (!college) return res.status(404).json({ error: "College not found." });
+    if (!email.endsWith(`@${college.emailDomain.toLowerCase()}`)) {
+      return res.status(400).json({ error: `Student email must end with @${college.emailDomain}` });
+    }
+
     const userExists = await User.findOne({ email });
     if (userExists) {
       return res.status(400).json({ error: "A user with this email already exists." });
     }
 
-    // Default password student123
-    const passwordHash = await bcrypt.hash("student123", 10);
+    const { values, errors } = parseAcademicInput(
+      { ...req.body, branch: req.body.branch || batch.branch, section: req.body.section || batch.section, year: req.body.year || batch.year },
+      { cgpaScale: college.cgpaScale }
+    );
+    if (errors.length) return res.status(400).json({ error: errors.join(" ") });
 
-    const student = await User.create({
+    const student = new User({
       name,
       email,
-      passwordHash,
+      phone: phone || "",
+      passwordHash: unusablePasswordHash(),
       role: "student",
-      isSetup: true,
-      collegeId: req.user.collegeId,
-      branch: branch || batch.branch,
-      section: batch.section,
-      rollNumber,
-      year: year || batch.year,
-      cgpa: cgpa || 0,
-      phone: phone || ""
+      isSetup: false,
+      collegeId: req.user.collegeId
     });
+    applyAcademicValues(student, values, { verify: true });
+    const inviteLink = issueInvite(student, getClientOrigin(req));
+    await student.save();
 
-    if (!batch.studentIds.includes(student._id)) {
-      batch.studentIds.push(student._id);
-      await batch.save();
+    batch.studentIds.push(student._id);
+    await batch.save();
+
+    const emailResult = await sendInviteEmail(student, inviteLink, college.name);
+    if (emailResult.sent) {
+      student.inviteSentAt = new Date();
+      await student.save();
     }
+    await logAudit(req, "PROVISION_STUDENT", "User", student._id, { email: student.email, batchId: batch._id });
 
-    res.status(201).json(student);
+    res.status(201).json({ ...student.toJSON(), inviteLink, emailed: emailResult.sent, emailError: emailResult.error });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "Server error provisioning student." });
+  }
+});
+
+// @route   PUT /api/batches/students/:id/academics
+// @desc    Coordinator edits a student's verified academic record / placement status
+router.put("/students/:id/academics", protect, requireRole("coordinator"), async (req, res) => {
+  try {
+    const student = await User.findOne({ _id: req.params.id, collegeId: req.user.collegeId, role: "student" });
+    if (!student) return res.status(404).json({ error: "Student not found" });
+
+    const college = await College.findById(req.user.collegeId);
+    const { values, errors } = parseAcademicInput(req.body, { cgpaScale: college?.cgpaScale || 10 });
+
+    if (req.body.placementStatus !== undefined && !PLACEMENT_STATUSES.includes(req.body.placementStatus)) {
+      errors.push(`placementStatus must be one of: ${PLACEMENT_STATUSES.join(", ")}`);
+    }
+    if (req.body.name !== undefined && isBlank(req.body.name)) {
+      errors.push("Name cannot be empty.");
+    }
+    if (errors.length) return res.status(400).json({ error: errors.join(" ") });
+
+    const before = {};
+    for (const field of [...ACADEMIC_FIELDS, "name", "placementStatus"]) before[field] = student[field];
+
+    applyAcademicValues(student, values, { verify: true });
+    if (req.body.name !== undefined) student.name = String(req.body.name).trim();
+    if (req.body.placementStatus !== undefined) {
+      student.placementStatus = req.body.placementStatus;
+      student.isPlaced = ["placed_on_campus", "placed_off_campus"].includes(req.body.placementStatus);
+    }
+    await student.save();
+
+    const changes = {};
+    for (const [field, oldValue] of Object.entries(before)) {
+      if (String(oldValue ?? "") !== String(student[field] ?? "")) changes[field] = { from: oldValue, to: student[field] };
+    }
+    await logAudit(req, "UPDATE_STUDENT_ACADEMICS", "User", student._id, changes);
+
+    res.json(student);
+  } catch (error) {
+    console.error("Error updating student academics:", error);
+    res.status(500).json({ error: "Server error updating student record." });
   }
 });
 
@@ -306,41 +429,34 @@ router.put("/students/:id/status", protect, requireRole("coordinator"), async (r
 
     student.isActive = !student.isActive;
     await student.save();
-    
+
     res.json(student);
   } catch (error) {
     res.status(500).json({ error: "Server error" });
   }
 });
 
-// @route   POST /api/batches/students/:id/send-login
-// @desc    Send login email to student
-router.post("/students/:id/send-login", protect, requireRole("coordinator"), async (req, res) => {
+// @route   POST /api/batches/students/:id/invite
+// @desc    (Re)send an activation invite to a student who hasn't set up their account.
+//          Always returns the link so the coordinator can share it manually.
+router.post("/students/:id/invite", protect, requireRole("coordinator"), async (req, res) => {
   try {
     const student = await User.findOne({ _id: req.params.id, collegeId: req.user.collegeId, role: "student" });
     if (!student) return res.status(404).json({ error: "Student not found" });
-
-    if (student.loginEmailSent) {
-      return res.status(400).json({ error: "Login email already sent." });
+    if (student.isSetup) {
+      return res.status(400).json({ error: "This student has already activated their account. They can use 'Forgot password' if needed." });
     }
 
-    // Mock sending email - logged to server console
-    console.log("\n=================== DUMMY EMAIL DISPATCH ===================");
-    console.log(`[EMAIL DISPATCH] To: ${student.email}`);
-    console.log("Subject: Welcome to PlaceIQ - Portal Login Details");
-    console.log("Body: Your student account has been created.");
-    console.log("Access Credentials:");
-    console.log("  - Login Link: http://localhost:3000/login");
-    console.log(`  - Username: ${student.email}`);
-    console.log("  - Password: student123");
-    console.log("============================================================\n");
-
-    student.loginEmailSent = true;
+    const college = await College.findById(req.user.collegeId);
+    const inviteLink = issueInvite(student, getClientOrigin(req));
+    const emailResult = await sendInviteEmail(student, inviteLink, college?.name);
+    if (emailResult.sent) student.inviteSentAt = new Date();
     await student.save();
-    
-    res.json(student);
+
+    res.json({ inviteLink, emailed: emailResult.sent, emailError: emailResult.error, inviteSentAt: student.inviteSentAt });
   } catch (error) {
-    res.status(500).json({ error: "Server error" });
+    console.error("Error sending student invite:", error);
+    res.status(500).json({ error: "Server error sending invite" });
   }
 });
 
@@ -359,20 +475,20 @@ router.delete("/:id/students/:studentId", protect, requireRole("coordinator"), a
     // Find all jobs that target this batch
     const Job = require("../models/Job");
     const Application = require("../models/Application");
-    
-    const batchJobs = await Job.find({ "eligibility.batchIds": id });
+
+    const batchJobs = await Job.find({ "eligibility.batchIds": id, collegeId: req.user.collegeId });
     const batchJobIds = batchJobs.map(j => j._id);
 
     // Cancel their pending applications for these jobs
     const cleanupResult = await Application.updateMany(
-      { studentId, stage: "applied", jobId: { $in: batchJobIds } },
+      { studentId, stage: "applied", jobId: { $in: batchJobIds }, collegeId: req.user.collegeId },
       { $set: { stage: "rejected", notes: "Auto-cancelled: removed from cohort/batch" } }
     );
 
-    res.json({ 
-      message: "Student removed from batch and pending applications updated.", 
+    res.json({
+      message: "Student removed from batch and pending applications updated.",
       modifiedApplicationsCount: cleanupResult.modifiedCount,
-      studentIds: batch.studentIds 
+      studentIds: batch.studentIds
     });
   } catch (error) {
     console.error("Error removing student from batch:", error);

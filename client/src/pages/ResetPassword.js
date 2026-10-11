@@ -7,7 +7,7 @@ import toast, { Toaster } from 'react-hot-toast';
 const ResetPassword = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  
+
   const email = searchParams.get('email');
   const token = searchParams.get('token');
 
@@ -30,8 +30,8 @@ const ResetPassword = () => {
       toast.error('Missing activation parameters.');
       return;
     }
-    if (password.length < 6) {
-      toast.error('Password must be at least 6 characters.');
+    if (password.length < 8) {
+      toast.error('Password must be at least 8 characters.');
       return;
     }
     if (password !== confirmPassword) {
@@ -90,7 +90,7 @@ const ResetPassword = () => {
                   id="password"
                   type="password"
                   required
-                  placeholder="Minimum 6 characters"
+                  placeholder="Minimum 8 characters"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-colors font-mono"

@@ -24,8 +24,11 @@ const StudentApp = () => {
     const fetchMe = async () => {
       try {
         const { data } = await axios.get('/students/me');
-        if (!data.isOnboarded && location.pathname !== '/student/onboard') {
+        if (data.mustChangePassword) {
+          // Legacy accounts still on the shared temporary password.
           navigate('/change-password');
+        } else if (!data.isOnboarded && location.pathname !== '/student/onboard') {
+          navigate('/student/onboard');
         }
       } catch (e) {
         console.error(e);

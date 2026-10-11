@@ -96,7 +96,25 @@ describe("Student Resume Builder Routes", () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.resumeData).toBeDefined();
     expect(res.body.resumeData.basics.name).toBe("John Student");
-    expect(res.body.resumeData.education[0].institution).toBe("College Education");
+    // Defaults must never invent experience, projects, scores or skills.
+    expect(res.body.resumeData.work).toEqual([]);
+    expect(res.body.resumeData.projects).toEqual([]);
+    expect(res.body.resumeData.skills).toEqual([]);
+    expect(res.body.resumeData.basics.summary).toBe("");
+    expect(JSON.stringify(res.body.resumeData)).not.toContain("PlaceIQ Corp");
+
+    // The generated starter is not persisted until the student saves.
+    const stored = await User.findById(mockUser._id);
+    expect(stored.resumeData).toBeNull();
+  });
+
+  it("should not invent content in the default LaTeX template", async () => {
+    const res = await request(app).get("/api/students/resume/source");
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.latexSource).not.toContain("PlaceIQ Corp");
+    expect(res.body.latexSource).not.toContain("8.5");
+    expect(res.body.latexSource).not.toContain("9876543210");
   });
 
   it("should save structured JSON resumeData, extract text, and compile PDF", async () => {

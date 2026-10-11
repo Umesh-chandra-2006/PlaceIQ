@@ -7,7 +7,8 @@
     "start": "node index.js",
     "dev": "node index.js",
     "seed": "node scripts/seedAdmin.js",
-    "test": "jest --runInBand --detectOpenHandles --testTimeout=60000"
+    "test": "jest --runInBand --detectOpenHandles --testTimeout=60000",
+    "migrate:legacy": "node scripts/migrateLegacyData.js"
   },
   "dependencies": {
     "@openrouter/sdk": "^0.12.35",

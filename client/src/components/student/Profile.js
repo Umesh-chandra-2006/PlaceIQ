@@ -78,19 +78,13 @@ const Profile = () => {
     }
     setSavingProfile(true);
     try {
+      // Academic fields are coordinator-managed; the server rejects changes to them.
       const payload = {
         name: formData.name,
-        department: formData.department,
-        section: formData.section,
-        rollNumber: formData.rollNumber,
-        cgpa: formData.cgpa !== '' ? Number(formData.cgpa) : 0,
-        tenthPercent: formData.tenthPercent !== '' ? Number(formData.tenthPercent) : 0,
-        twelfthPercent: formData.twelfthPercent !== '' ? Number(formData.twelfthPercent) : 0,
-        activeBacklogs: formData.activeBacklogs !== '' ? Number(formData.activeBacklogs) : 0,
         skills: formData.skills,
         phone: formData.phone
       };
-      
+
       const { data } = await axios.put('/students/profile', payload);
       setProfile(data);
       setIsEditing(false);
@@ -109,7 +103,7 @@ const Profile = () => {
   const handleResumeUpload = async (e) => {
     e.preventDefault();
     if (!file) return;
-    
+
     setUploading(true);
     setUploadProgress(0);
     setUploadSuccess(false);
@@ -117,7 +111,7 @@ const Profile = () => {
     data.append('resume', file);
 
     try {
-      await axios.post('/students/onboard', data, { 
+      await axios.post('/students/onboard', data, {
         headers: { 'Content-Type': 'multipart/form-data' },
         onUploadProgress: (progressEvent) => {
           const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
@@ -145,7 +139,7 @@ const Profile = () => {
           <p className="text-zinc-400 text-sm mt-1">Manage your academic details and resume.</p>
         </div>
         {!isEditing && (
-          <button 
+          <button
             onClick={() => setIsEditing(true)}
             className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5"
           >
@@ -153,23 +147,23 @@ const Profile = () => {
           </button>
         )}
       </div>
-      
+
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="col-span-2 space-y-6">
           <div className="bg-zinc-900 p-6 rounded-lg border border-zinc-800">
             <div className="flex justify-between items-center mb-6">
               <h2 className="text-sm font-semibold tracking-tight text-zinc-200 uppercase tracking-wider">
-                {isEditing ? 'Modify Academic Details' : 'Academic Profile'}
+                {isEditing ? 'Edit Profile' : 'Academic Profile'}
               </h2>
               {isEditing && (
                 <div className="flex gap-2">
-                  <button 
+                  <button
                     onClick={() => setIsEditing(false)}
                     className="bg-zinc-850 hover:bg-zinc-800 text-zinc-400 px-2.5 py-1 text-xs font-semibold rounded transition-colors flex items-center gap-1"
                   >
                     <X size={12} /> Cancel
                   </button>
-                  <button 
+                  <button
                     onClick={handleProfileSave}
                     disabled={savingProfile}
                     className="bg-primary-500 hover:bg-primary-400 text-zinc-950 px-3 py-1 text-xs font-bold rounded transition-colors flex items-center gap-1 disabled:opacity-50"
@@ -191,94 +185,10 @@ const Profile = () => {
                     className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm focus:outline-none focus:border-zinc-700"
                   />
                 </div>
-                
-                <div className="col-span-2 md:col-span-1">
-                  <label className="block text-zinc-550 text-[10px] uppercase tracking-wider mb-1.5 font-mono">Branch / Dept</label>
-                  {collegeConfig.departments?.length > 0 ? (
-                    <select
-                      value={formData.department}
-                      onChange={e => setFormData({ ...formData, department: e.target.value })}
-                      className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm focus:outline-none focus:border-zinc-700"
-                    >
-                      <option value="">Select Branch</option>
-                      {collegeConfig.departments.map(d => (
-                        <option key={d} value={d}>{d}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text" required
-                      value={formData.department}
-                      onChange={e => setFormData({ ...formData, department: e.target.value })}
-                      placeholder="e.g. CSE"
-                      className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm focus:outline-none focus:border-zinc-700"
-                    />
-                  )}
-                </div>
 
-                <div>
-                  <label className="block text-zinc-550 text-[10px] uppercase tracking-wider mb-1.5 font-mono">Section</label>
-                  <input
-                    type="text"
-                    value={formData.section}
-                    onChange={e => setFormData({ ...formData, section: e.target.value })}
-                    placeholder="e.g. A"
-                    className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm focus:outline-none focus:border-zinc-700"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-zinc-550 text-[10px] uppercase tracking-wider mb-1.5 font-mono">Roll Number</label>
-                  <input
-                    type="text"
-                    value={formData.rollNumber}
-                    onChange={e => setFormData({ ...formData, rollNumber: e.target.value })}
-                    placeholder="e.g. 21X01A0501"
-                    className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm focus:outline-none focus:border-zinc-700"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-zinc-550 text-[10px] uppercase tracking-wider mb-1.5 font-mono">CGPA (Scale: {collegeConfig.cgpaScale})</label>
-                  <input
-                    type="number" step="0.01" min="0" max={collegeConfig.cgpaScale} required
-                    value={formData.cgpa}
-                    onChange={e => setFormData({ ...formData, cgpa: e.target.value })}
-                    placeholder="e.g. 8.5"
-                    className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm font-mono focus:outline-none focus:border-zinc-700"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-zinc-550 text-[10px] uppercase tracking-wider mb-1.5 font-mono">Active Backlogs</label>
-                  <input
-                    type="number" min="0" required
-                    value={formData.activeBacklogs}
-                    onChange={e => setFormData({ ...formData, activeBacklogs: e.target.value })}
-                    className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm font-mono focus:outline-none focus:border-zinc-700"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-zinc-550 text-[10px] uppercase tracking-wider mb-1.5 font-mono">10th %</label>
-                  <input
-                    type="number" step="0.01" min="0" max="100" required
-                    value={formData.tenthPercent}
-                    onChange={e => setFormData({ ...formData, tenthPercent: e.target.value })}
-                    placeholder="e.g. 92.5"
-                    className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm font-mono focus:outline-none focus:border-zinc-700"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-zinc-550 text-[10px] uppercase tracking-wider mb-1.5 font-mono">12th %</label>
-                  <input
-                    type="number" step="0.01" min="0" max="100" required
-                    value={formData.twelfthPercent}
-                    onChange={e => setFormData({ ...formData, twelfthPercent: e.target.value })}
-                    placeholder="e.g. 94.2"
-                    className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-zinc-100 text-sm font-mono focus:outline-none focus:border-zinc-700"
-                  />
+                <div className="col-span-2 md:col-span-1 text-xs text-zinc-400 leading-relaxed bg-zinc-950 border border-zinc-800 rounded p-3">
+                  Academic details (department, roll number, CGPA, marks, backlogs) are maintained by your placement cell.
+                  Contact your coordinator if anything needs correcting.
                 </div>
 
                 <div className="col-span-2">
@@ -403,11 +313,11 @@ const Profile = () => {
                     const remaining = Math.max(0, (collegeConfig.aiReviewQuota || 3) - (profile.aiReviewsUsed || 0));
                     const isActive = remaining >= num;
                     return (
-                      <div 
-                        key={num} 
+                      <div
+                        key={num}
                         className={`h-1.5 flex-1 rounded-full transition-all duration-500 ${
-                          isActive 
-                            ? 'bg-gradient-to-r from-primary-500 to-primary-400 shadow-[0_0_8px_rgba(16,185,129,0.3)]' 
+                          isActive
+                            ? 'bg-gradient-to-r from-primary-500 to-primary-400 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
                             : 'bg-zinc-800'
                         }`}
                       />
@@ -420,7 +330,7 @@ const Profile = () => {
               <span className="text-zinc-550 uppercase tracking-widest">
                 Resets: {profile.aiReviewResetDate && !isNaN(new Date(profile.aiReviewResetDate)) ? new Date(profile.aiReviewResetDate).toLocaleDateString() : 'N/A'}
               </span>
-              <button 
+              <button
                 onClick={async () => {
                   localStorage.removeItem(`has-completed-tour-student`);
                   try {
@@ -446,9 +356,9 @@ const Profile = () => {
                 <p className="text-[10px] font-mono text-zinc-500">
                   Updated: {profile.resumeUpdatedAt && !isNaN(new Date(profile.resumeUpdatedAt)) ? new Date(profile.resumeUpdatedAt).toLocaleDateString() : 'N/A'}
                 </p>
-                <a 
-                  href={getFileUrl(profile.resumeUrl)} 
-                  target="_blank" 
+                <a
+                  href={getFileUrl(profile.resumeUrl)}
+                  target="_blank"
                   rel="noopener noreferrer"
                   className="text-xs text-primary-500 hover:text-primary-400 font-mono mt-2 block underline"
                 >
@@ -468,9 +378,9 @@ const Profile = () => {
 
             <form onSubmit={handleResumeUpload} className="space-y-3">
               <label className="block text-xs font-semibold text-zinc-400">Upload New PDF</label>
-              
+
               <div className="flex items-center gap-2">
-                <button 
+                <button
                   type="button"
                   onClick={() => fileInputRef.current.click()}
                   className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-xs font-semibold rounded-md transition-colors"
@@ -482,15 +392,15 @@ const Profile = () => {
                 </span>
               </div>
 
-              <input 
-                type="file" 
+              <input
+                type="file"
                 ref={fileInputRef}
-                accept=".pdf" 
+                accept=".pdf"
                 style={{ display: 'none' }}
-                required 
-                onChange={e => setFile(e.target.files[0])} 
+                required
+                onChange={e => setFile(e.target.files[0])}
               />
-              
+
               {uploading && (
                 <div className="space-y-1 mt-2 animate-fadeIn">
                   <div className="flex justify-between text-[10px] font-mono text-zinc-400">
@@ -503,9 +413,9 @@ const Profile = () => {
                 </div>
               )}
 
-              <button 
-                disabled={uploading || !file} 
-                type="submit" 
+              <button
+                disabled={uploading || !file}
+                type="submit"
                 className="w-full bg-primary-500 text-zinc-950 hover:bg-primary-400 py-1.5 rounded-md text-sm font-semibold flex justify-center items-center gap-2 transition-colors mt-2 disabled:opacity-50"
               >
                 {uploading ? (

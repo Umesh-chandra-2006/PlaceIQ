@@ -45,7 +45,7 @@ This document is the comprehensive technical reference for PlaceIQ — a multi-t
 | Docker + docker-compose | Containerized deployment (3 services: server, scraper, mongodb) |
 | GitHub Actions CI | Automated testing pipeline |
 | ESLint + Prettier | Code quality and formatting |
-| Jest + Supertest | Backend test suite (22 tests across 6 suites) |
+| Jest + Supertest | Backend test suite (155 tests across 18 suites) |
 
 ---
 
@@ -269,10 +269,11 @@ All protected routes require `Authorization: Bearer <token>` header.
 | `GET` | `/` | List batches (paginated) | Coordinator |
 | `POST` | `/` | Create a new batch | Coordinator |
 | `GET` | `/:id/students` | List students (search + filter + paginate) | Coordinator |
-| `POST` | `/:id/students` | Bulk import students via CSV | Coordinator |
-| `POST` | `/:id/students/single` | Add single student | Coordinator |
+| `POST` | `/:id/students` | Bulk import via CSV: creates invite-only accounts, updates academic records of existing students, returns per-row errors | Coordinator |
+| `POST` | `/:id/students/single` | Add single student and send an activation invite (returns the link) | Coordinator |
+| `PUT` | `/students/:id/academics` | Edit a student's verified academic record / placement outcome (audited) | Coordinator |
 | `PUT` | `/students/:id/status` | Toggle student active/inactive | Coordinator |
-| `POST` | `/students/:id/send-login` | Email login credentials to student | Coordinator |
+| `POST` | `/students/:id/invite` | (Re)send activation invite to a student who hasn't activated (returns the link) | Coordinator |
 | `DELETE` | `/:id/students/:studentId` | Remove student + cancel pending apps | Coordinator |
 
 ### Students (`/api/students`) — 4 endpoints
@@ -396,7 +397,7 @@ cd server
 npm test
 ```
 
-**Test suites:** 6 | **Tests:** 22 | **Framework:** Jest + Supertest + mongodb-memory-server
+**Test suites:** 18 | **Tests:** 155 | **Framework:** Jest + Supertest + mongodb-memory-server
 
 | Suite | Coverage |
 |---|---|
@@ -406,3 +407,29 @@ npm test
 | `storageService.test.js` | Cloudinary upload, file validation |
 | `ats.test.js` | ATS scoring, synonym matching |
 | `requireRole.test.js` | Role-based access control |
+
+---
+
+## Student Accounts, Academic Records & Accreditation Reports
+
+### Account activation
+- Students are created by CSV import or "Add Student" with **no usable password**. Each gets a single-use activation link (`/setup-account`, valid 7 days) emailed to their college address. The coordinator can always copy or re-issue the link from the student directory ("Send Invite").
+- Passwords must be at least 8 characters (setup, reset and change).
+- Accounts created by older versions with the shared `student123` password are flagged by `npm run migrate:legacy -- --apply` and must change their password before onboarding or applying.
+
+### CSV import format
+Headers are matched case-insensitively, ignoring spaces: `Name, Email, Roll Number, Branch, Department, Section, Year, CGPA, TenthPercent, TwelfthPercent, ActiveBacklogs, Backlogs, Phone`. Only `Email` (and `Name` for new students) is required. Any `Password` column is ignored. Re-importing a file updates the academic fields of existing students in the same college.
+
+### Academic record lock
+`branch, department, section, rollNumber, year, cgpa, tenthPercent, twelfthPercent, activeBacklogs, backlogs` provided by a coordinator are stored in `verifiedFields`. Students may fill non-verified fields once, during onboarding; afterwards only coordinators can change academic fields (`PUT /api/batches/students/:id/academics`, recorded in the audit log). `PUT /api/students/profile` returns `403 ACADEMICS_LOCKED` if a student tries.
+
+### Accreditation reports (`/api/export`, coordinator or college admin)
+| Route | Output |
+|---|---|
+| `GET /naac-placement?fromYear=&toYear=` | NAAC criterion 5.2.1: one row per placed student (year, contact, programme, employer + contact, package INR p.a.) |
+| `GET /nirf-placement?fromYear=&toYear=` | Per graduating year and department: graduating, placed, placement %, median/highest/average salary, higher studies, opted out |
+
+Counting rules: years are graduation years (`User.year`); only active students are included; a student is placed with a full-time/PPO offer (internship-only offers don't count), a manual offer, or a placed outcome set by the coordinator; each student counts once at their highest package; the verified offer-letter CTC wins over the job's advertised CTC; ranges use the lower bound and monthly figures are annualised; unparseable salaries are left blank. NIRF intake/admission figures aren't tracked and must be added manually.
+
+### Email
+One SMTP-based mailer (`server/services/notify.js`) handles invites, password resets, reminders and announcements. Configure `SMTP_HOST/PORT/USER/PASS` and `EMAIL_FROM` (see `server/.env.example`); verify SPF and DKIM for the sending domain. Bulk sends are BCC'd in chunks of 50. Without configuration, emails are skipped and the UI shows shareable links instead.

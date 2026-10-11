@@ -47,6 +47,11 @@ app.use(cors({
 }));
 app.use(express.json());
 
+// Strip Mongo operator keys ($ne, $gt, dotted paths) from all user input
+// to prevent NoSQL operator-injection on findOne()/find() queries.
+const mongoSanitize = require("./middleware/sanitize");
+app.use(mongoSanitize);
+
 // Rate limiting on sensitive auth routes
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes

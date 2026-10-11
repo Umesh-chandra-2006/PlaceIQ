@@ -9,6 +9,7 @@ const { Readable } = require("stream");
 const User = require("../models/User");
 const { protect } = require("../middleware/auth");
 const { enforceOnboarding } = require("../middleware/onboarded");
+const { requirePasswordChanged } = require("../middleware/requirePasswordChanged");
 const rateLimit = require("express-rate-limit");
 
 const resumeRewriteLimiter = rateLimit({
@@ -20,6 +21,43 @@ const resumeRewriteLimiter = rateLimit({
 });
 
 const { uploadFile } = require("../services/storageService");
+const {
+  getDefaultTemplate,
+  getDefaultResumeData,
+  convertResumeDataToText,
+  isStandardJsonResume,
+  convertToStandardJsonResume
+} = require("../services/resume");
+const College = require("../models/College");
+const { parseAcademicInput, applyAcademicValues, omitVerifiedFields } = require("../services/academics");
+
+/** College name for résumé defaults; never fails the request. */
+const getCollegeName = async (collegeId) => {
+  try {
+    const college = collegeId ? await College.findById(collegeId).select("name") : null;
+    return college ? college.name : "";
+  } catch (e) {
+    return "";
+  }
+};
+
+// Fields a student must have (from import or their own entry) to finish onboarding.
+const REQUIRED_ONBOARDING_FIELDS = ["department", "rollNumber", "cgpa"];
+const hasAcademicValue = (v) => v !== undefined && v !== null && v !== "" && !(typeof v === "number" && Number.isNaN(v));
+
+const parseSkills = (skills) =>
+  (typeof skills === "string" ? skills.split(",") : Array.isArray(skills) ? skills : [])
+    .map(s => String(s).trim())
+    .filter(Boolean)
+    .slice(0, 50);
+
+/** Accepts "98765 43210", "+91 98765-43210", "919876543210"; returns 10 digits or null. */
+const normalisePhone = (phone) => {
+  let digits = String(phone).replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+  return /^\d{10}$/.test(digits) ? digits : null;
+};
 
 // Use memory storage to process PDF buffer in memory
 const storage = multer.memoryStorage();
@@ -47,61 +85,41 @@ const uploadSingleResume = (req, res, next) => {
 };
 
 // POST /api/students/onboard
-router.post("/onboard", protect, uploadSingleResume, async (req, res) => {
+router.post("/onboard", protect, requirePasswordChanged, uploadSingleResume, async (req, res) => {
   try {
     const user = await User.findById(req.user.id);
     if (!user || user.role !== "student") {
       return res.status(403).json({ error: "Only students can onboard here." });
     }
 
-    const { department, section, rollNumber, cgpa, tenthPercent, twelfthPercent, activeBacklogs, skills, phone } = req.body;
-    
-    // Fetch College config to validate CGPA
-    const College = require("../models/College");
+    const { skills, phone } = req.body;
+
     const college = await College.findById(user.collegeId);
     if (!college) return res.status(404).json({ error: "College not found." });
 
-    if (cgpa) {
-      const numCgpa = Number(cgpa);
-      if (numCgpa > college.cgpaScale) {
-        return res.status(400).json({ error: `CGPA cannot exceed the maximum scale of ${college.cgpaScale}` });
+    // Academic details can only be entered once, during first onboarding, and
+    // only for fields the coordinator hasn't already provided. Afterwards this
+    // endpoint is just the résumé re-upload path and ignores academic input.
+    if (!user.isOnboarded) {
+      const { values, errors } = parseAcademicInput(req.body, { cgpaScale: college.cgpaScale });
+      if (errors.length) return res.status(400).json({ error: errors.join(" ") });
+      applyAcademicValues(user, omitVerifiedFields(user, values));
+
+      const missing = REQUIRED_ONBOARDING_FIELDS.filter(f => !hasAcademicValue(user[f]));
+      if (missing.length) {
+        return res.status(400).json({ error: `Please provide: ${missing.join(", ")}.` });
       }
-      user.cgpa = numCgpa;
     }
 
-    // Update user fields
-    if (department) {
-      user.department = department;
-      user.branch = department;
-    }
-    if (section) user.section = section;
-    if (rollNumber) user.rollNumber = rollNumber;
-    
-    if (tenthPercent !== undefined) {
-      const numTenth = Number(tenthPercent);
-      if (numTenth > 100 || numTenth < 0) {
-        return res.status(400).json({ error: "10th percentage must be between 0% and 100%." });
-      }
-      user.tenthPercent = numTenth;
-    }
-    
-    if (twelfthPercent !== undefined) {
-      const numTwelfth = Number(twelfthPercent);
-      if (numTwelfth > 100 || numTwelfth < 0) {
-        return res.status(400).json({ error: "12th percentage must be between 0% and 100%." });
-      }
-      user.twelfthPercent = numTwelfth;
-    }
-    
-    if (activeBacklogs !== undefined) {
-      user.activeBacklogs = Number(activeBacklogs);
-    }
-    
     if (skills) {
-      user.skills = typeof skills === "string" ? skills.split(",").map(s => s.trim()) : skills;
+      user.skills = parseSkills(skills);
     }
 
-    if (phone) user.phone = phone;
+    if (phone) {
+      const cleanPhone = normalisePhone(phone);
+      if (!cleanPhone) return res.status(400).json({ error: "Phone number must be a valid 10-digit number." });
+      user.phone = cleanPhone;
+    }
 
     // Process resume if uploaded
     if (req.file) {
@@ -126,7 +144,9 @@ router.post("/onboard", protect, uploadSingleResume, async (req, res) => {
     
     // Return sanitized user
     const userObj = user.toObject();
-    delete userObj.password;
+    delete userObj.passwordHash;
+    delete userObj.setupToken;
+    delete userObj.resetPasswordToken;
     res.json(userObj);
 
   } catch (error) {
@@ -141,7 +161,7 @@ router.post("/onboard", protect, uploadSingleResume, async (req, res) => {
 // GET /api/students/me
 router.get("/me", protect, async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select("-password -resumeText");
+    const user = await User.findById(req.user.id).select("-passwordHash -resumeText");
     res.json(user);
   } catch (error) {
     res.status(500).json({ error: "Server error" });
@@ -151,7 +171,6 @@ router.get("/me", protect, async (req, res) => {
 // GET /api/students/college-config
 router.get("/college-config", protect, async (req, res) => {
   try {
-    const College = require("../models/College");
     const user = await User.findById(req.user.id);
     const college = await College.findById(user.collegeId);
     if (!college) return res.status(404).json({ error: "College not found." });
@@ -174,56 +193,37 @@ router.put("/profile", protect, enforceOnboarding, async (req, res) => {
       return res.status(403).json({ error: "Only students can update their profile here." });
     }
 
-    const { name, department, section, rollNumber, cgpa, tenthPercent, twelfthPercent, activeBacklogs, skills, phone } = req.body;
+    const { name, skills, phone } = req.body;
 
-    const College = require("../models/College");
     const college = await College.findById(user.collegeId);
     if (!college) return res.status(404).json({ error: "College not found." });
 
-    if (name) user.name = name;
-    if (department) {
-      user.department = department;
-      user.branch = department; // keep branch synced with department
+    // Academic fields are managed by the placement coordinator after onboarding.
+    // Unchanged values are tolerated so older clients that resend them still work.
+    const { values } = parseAcademicInput(req.body, { cgpaScale: college.cgpaScale });
+    const changed = Object.keys(values).filter(f => String(user[f] ?? "") !== String(values[f]));
+    if (changed.length) {
+      return res.status(403).json({
+        error: "Academic details (CGPA, marks, backlogs, roll number, department) are managed by your placement coordinator. Please contact them to correct these.",
+        code: "ACADEMICS_LOCKED",
+        fields: changed
+      });
     }
-    if (section) user.section = section;
-    if (rollNumber) user.rollNumber = rollNumber;
-    
-    if (cgpa !== undefined && cgpa !== null) {
-      const numCgpa = Number(cgpa);
-      if (numCgpa > college.cgpaScale) {
-        return res.status(400).json({ error: `CGPA cannot exceed the maximum scale of ${college.cgpaScale}` });
-      }
-      user.cgpa = numCgpa;
+
+    if (name !== undefined) {
+      const cleanName = String(name).trim();
+      if (!cleanName) return res.status(400).json({ error: "Name cannot be empty." });
+      user.name = cleanName;
     }
-    
-    if (tenthPercent !== undefined && tenthPercent !== null) {
-      const numTenth = Number(tenthPercent);
-      if (numTenth > 100 || numTenth < 0) {
-        return res.status(400).json({ error: "10th percentage must be between 0% and 100%." });
-      }
-      user.tenthPercent = numTenth;
-    }
-    
-    if (twelfthPercent !== undefined && twelfthPercent !== null) {
-      const numTwelfth = Number(twelfthPercent);
-      if (numTwelfth > 100 || numTwelfth < 0) {
-        return res.status(400).json({ error: "12th percentage must be between 0% and 100%." });
-      }
-      user.twelfthPercent = numTwelfth;
-    }
-    
-    if (activeBacklogs !== undefined && activeBacklogs !== null) {
-      user.activeBacklogs = Number(activeBacklogs);
-    }
-    
-    if (skills) {
-      user.skills = typeof skills === "string" ? skills.split(",").map(s => s.trim()).filter(Boolean) : skills;
+
+    if (skills !== undefined) {
+      user.skills = parseSkills(skills);
     }
 
     if (phone !== undefined && phone !== null && phone !== "") {
-      const cleanPhone = String(phone).replace(/[\s-()+]/g, "");
-      if (!/^\d{10}$/.test(cleanPhone)) {
-        return res.status(400).json({ error: "Phone number must be exactly 10 digits." });
+      const cleanPhone = normalisePhone(phone);
+      if (!cleanPhone) {
+        return res.status(400).json({ error: "Phone number must be a valid 10-digit number." });
       }
       user.phone = cleanPhone;
     } else if (phone === "") {
@@ -240,74 +240,6 @@ router.put("/profile", protect, enforceOnboarding, async (req, res) => {
     res.status(500).json({ error: "Failed to update profile: " + error.message });
   }
 });
-
-// Helpers for LaTeX resume generation and compilation
-function getDefaultTemplate(user) {
-  const name = user.name || "Student Name";
-  const email = user.email || "student@college.edu";
-  const phone = user.phone || "+91 9876543210";
-  const dept = user.department || user.branch || "Computer Science";
-  const cgpa = user.cgpa ? user.cgpa.toString() : "8.5";
-  const tenth = user.tenthPercent ? user.tenthPercent.toString() : "90";
-  const twelfth = user.twelfthPercent ? user.twelfthPercent.toString() : "88";
-  const skillsList = user.skills && user.skills.length > 0 ? user.skills.join(", ") : "React, Node.js, Express, MongoDB, Python, Git";
-
-  return `\\documentclass[10pt,letterpaper]{article}
-\\usepackage[letterpaper,margin=0.75in]{geometry}
-\\usepackage[utf8]{inputenc}
-\\usepackage{hyperref}
-\\usepackage{titlesec}
-\\usepackage{enumitem}
-
-\\titleformat{\\section}{\\large\\bfseries}{}{0em}{}[\\titlerule]
-\\titlespacing{\\section}{0pt}{10pt}{5pt}
-\\pagestyle{empty}
-
-\\begin{document}
-
-\\begin{center}
-    {\\LARGE \\textbf{${name}}} \\\\
-    Email: ${email} \\ | \\ Phone: ${phone} \\\\
-    Department: ${dept} \\ | \\ CGPA: ${cgpa}
-\\end{center}
-
-\\section{Education}
-\\begin{itemize}[leftmargin=*]
-    \\item \\textbf{College Education} \\\\
-    Bachelor of Technology in ${dept} \\hfill CGPA: ${cgpa} \\\\
-    \\item \\textbf{High School (12th Grade)} \\hfill Percentage: ${twelfth}\\%
-    \\item \\textbf{Secondary School (10th Grade)} \\hfill Percentage: ${tenth}\\%
-\\end{itemize}
-
-\\section{Skills}
-\\begin{itemize}[leftmargin=*]
-    \\item \\textbf{Technical Skills:} ${skillsList}
-\\end{itemize}
-
-\\section{Projects}
-\\begin{itemize}[leftmargin=*]
-    \\item \\textbf{Project 1: Online Placement Portal (PlaceIQ)} \\hfill \\textit{Jan 2026 -- Present}
-    \\begin{itemize}
-        \\item Built a fully functional multi-tenant college placement portal using Node.js, Express, React, and MongoDB.
-        \\item Integrated AI-powered resume parsing and ATS scoring using meta-llama on OpenRouter.
-    \\end{itemize}
-    \\item \\textbf{Project 2: Job Scraper Microservice} \\hfill \\textit{Feb 2026}
-    \\begin{itemize}
-        \\item Created a FastAPI web scraping microservice with Python Playwright to pull dynamic postings.
-    \\end{itemize}
-\\end{itemize}
-
-\\section{Experience}
-\\begin{itemize}[leftmargin=*]
-    \\item \\textbf{Software Engineer Intern} | PlaceIQ Corp \\hfill \\textit{May 2025 -- July 2025}
-    \\begin{itemize}
-        \\item Optimized database queries and indexes, decreasing search latency by 40\\%.
-        \\item Created responsive superadmin dashboards and student onboarding guides.
-    \\end{itemize}
-\\end{itemize}
-
-\\end{document}`;
-}
 
 function extractTextFromLatex(latexSource) {
   return latexSource
@@ -434,7 +366,7 @@ router.get("/resume/source", protect, async (req, res) => {
 
     let source = user.latexResumeSource;
     if (!source) {
-      source = getDefaultTemplate(user);
+      source = getDefaultTemplate(user, await getCollegeName(user.collegeId));
     }
 
     res.json({ latexSource: source });
@@ -514,276 +446,6 @@ router.post("/resume/save", protect, async (req, res) => {
   }
 });
 
-function convertResumeDataToText(data) {
-  if (!data) return "";
-  const parts = [];
-
-  if (data.basics) {
-    parts.push(data.basics.name || "");
-    parts.push(data.basics.email || "");
-    parts.push(data.basics.phone || "");
-    parts.push(data.basics.summary || "");
-    if (data.basics.location) {
-      parts.push(data.basics.location.city || "");
-    }
-  } else if (data.personal) {
-    parts.push(data.personal.name || "");
-    parts.push(data.personal.email || "");
-    parts.push(data.personal.phone || "");
-    parts.push(data.personal.location || "");
-  }
-
-  if (Array.isArray(data.education)) {
-    data.education.forEach(e => {
-      parts.push(e.institution || "");
-      parts.push(e.degree || e.studyType || "");
-      parts.push(e.field || e.area || "");
-      parts.push(e.cgpa || e.score || "");
-    });
-  }
-
-  const workList = data.work || data.experience;
-  if (Array.isArray(workList)) {
-    workList.forEach(exp => {
-      parts.push(exp.company || exp.name || "");
-      parts.push(exp.role || exp.position || "");
-      const bullets = exp.bullets || exp.highlights;
-      if (Array.isArray(bullets)) {
-        parts.push(...bullets);
-      }
-    });
-  }
-
-  if (Array.isArray(data.projects)) {
-    data.projects.forEach(p => {
-      parts.push(p.name || "");
-      parts.push(p.description || "");
-      const bullets = p.bullets || p.highlights;
-      if (Array.isArray(bullets)) {
-        parts.push(...bullets);
-      }
-      const keywords = p.keywords || (p.technologies ? p.technologies.split(",") : []);
-      if (Array.isArray(keywords)) {
-        keywords.forEach(k => parts.push(k.trim()));
-      }
-    });
-  }
-
-  if (Array.isArray(data.skills)) {
-    data.skills.forEach(s => {
-      parts.push(s.name || "");
-      if (Array.isArray(s.keywords)) {
-        parts.push(...s.keywords);
-      }
-    });
-  } else if (data.skills) {
-    parts.push(data.skills.languages || "");
-    parts.push(data.skills.frameworks || "");
-    parts.push(data.skills.tools || "");
-  }
-
-  return parts.filter(Boolean).join("\n");
-}
-
-const isStandardJsonResume = (data) => {
-  return data && data.basics && data.work && Array.isArray(data.skills);
-};
-
-const convertToStandardJsonResume = (data) => {
-  if (!data) return null;
-  if (isStandardJsonResume(data)) return data;
-
-  return {
-    basics: {
-      name: data.personal?.name || "",
-      email: data.personal?.email || "",
-      phone: data.personal?.phone || "",
-      url: "",
-      summary: "Motivated student eager to contribute to software development and engineering teams.",
-      location: {
-        address: "",
-        postalCode: "",
-        city: data.personal?.location || "India",
-        countryCode: "IN",
-        region: ""
-      },
-      profiles: [
-        {
-          network: "GitHub",
-          username: "",
-          url: data.personal?.github || "https://github.com/"
-        },
-        {
-          network: "LinkedIn",
-          username: "",
-          url: data.personal?.linkedin || "https://linkedin.com/in/"
-        }
-      ]
-    },
-    education: (data.education || []).map(e => ({
-      institution: e.institution || "",
-      url: "",
-      area: e.field || "",
-      studyType: e.degree || "",
-      startDate: e.startDate || "",
-      endDate: e.endDate || "",
-      score: e.cgpa || "",
-      courses: []
-    })),
-    work: (data.experience || []).map(exp => ({
-      name: exp.company || "",
-      position: exp.role || "",
-      url: "",
-      startDate: exp.startDate || "",
-      endDate: exp.endDate || "",
-      summary: "",
-      highlights: exp.bullets || []
-    })),
-    projects: (data.projects || []).map(p => ({
-      name: p.name || "",
-      description: "",
-      highlights: p.bullets || [],
-      keywords: p.technologies ? p.technologies.split(",").map(s => s.trim()) : [],
-      startDate: p.startDate || "",
-      endDate: p.endDate || "",
-      url: ""
-    })),
-    skills: [
-      {
-        name: "Languages",
-        level: "Expert",
-        keywords: data.skills?.languages ? data.skills.languages.split(",").map(s => s.trim()) : []
-      },
-      {
-        name: "Frameworks",
-        level: "Intermediate",
-        keywords: data.skills?.frameworks ? data.skills.frameworks.split(",").map(s => s.trim()) : []
-      },
-      {
-        name: "Tools",
-        level: "Intermediate",
-        keywords: data.skills?.tools ? data.skills.tools.split(",").map(s => s.trim()) : []
-      }
-    ]
-  };
-};
-
-function getDefaultResumeData(user) {
-  const name = user.name || "Student Name";
-  const email = user.email || "student@college.edu";
-  const phone = user.phone || "";
-  const dept = user.department || user.branch || "Computer Science & Engineering";
-  const cgpa = user.cgpa ? user.cgpa.toString() : "8.5";
-  const tenth = user.tenthPercent ? user.tenthPercent.toString() : "90";
-  const twelfth = user.twelfthPercent ? user.twelfthPercent.toString() : "88";
-
-  return {
-    basics: {
-      name,
-      email,
-      phone,
-      url: "",
-      summary: "Motivated student eager to contribute to software development and engineering teams.",
-      location: {
-        address: "",
-        postalCode: "",
-        city: "India",
-        countryCode: "IN",
-        region: ""
-      },
-      profiles: [
-        {
-          network: "GitHub",
-          username: "",
-          url: ""
-        },
-        {
-          network: "LinkedIn",
-          username: "",
-          url: ""
-        }
-      ]
-    },
-    education: [
-      {
-        institution: "College Education",
-        url: "",
-        area: dept,
-        studyType: "Bachelor of Technology",
-        startDate: "Aug 2022",
-        endDate: "May 2026",
-        score: cgpa,
-        courses: []
-      },
-      {
-        institution: "High School",
-        url: "",
-        area: "Science",
-        studyType: "Class 12th Board",
-        startDate: "Apr 2020",
-        endDate: "Mar 2022",
-        score: twelfth + "%",
-        courses: []
-      },
-      {
-        institution: "Secondary School",
-        url: "",
-        area: "General Education",
-        studyType: "Class 10th Board",
-        startDate: "Apr 2018",
-        endDate: "Mar 2020",
-        score: tenth + "%",
-        courses: []
-      }
-    ],
-    work: [
-      {
-        name: "PlaceIQ Corp",
-        position: "Software Developer Intern",
-        url: "",
-        startDate: "May 2025",
-        endDate: "July 2025",
-        summary: "Worked on building placement dashboard workflows.",
-        highlights: [
-          "Optimized backend queries and database schemas for faster lookup response times.",
-          "Designed multi-tenant authentication and user onboarding layout dashboards."
-        ]
-      }
-    ],
-    projects: [
-      {
-        name: "PlaceIQ Placement Portal",
-        description: "Placement and application tracking portal for colleges.",
-        highlights: [
-          "Built a high-fidelity client-side CV builder using React-PDF with real-time preview layouts.",
-          "Designed dynamic ATS keyword matching and review scoring widgets."
-        ],
-        keywords: ["React", "Node.js", "Express", "MongoDB", "TailwindCSS"],
-        startDate: "Jan 2026",
-        endDate: "Present",
-        url: ""
-      }
-    ],
-    skills: [
-      {
-        name: "Languages",
-        level: "Expert",
-        keywords: ["JavaScript", "Python", "C++", "SQL"]
-      },
-      {
-        name: "Frameworks",
-        level: "Intermediate",
-        keywords: ["React", "Express", "Node.js", "TailwindCSS"]
-      },
-      {
-        name: "Tools",
-        level: "Intermediate",
-        keywords: ["Git", "Docker", "Postman", "MongoDB"]
-      }
-    ]
-  };
-}
-
 // GET /api/students/resume/data
 router.get("/resume/data", protect, async (req, res) => {
   try {
@@ -794,16 +456,14 @@ router.get("/resume/data", protect, async (req, res) => {
 
     let data = user.resumeData;
     if (!data) {
-      data = getDefaultResumeData(user);
-      user.resumeData = data;
-      await user.save();
+      // Starter content is generated on the fly and only saved when the student saves.
+      data = getDefaultResumeData(user, await getCollegeName(user.collegeId));
     } else if (!isStandardJsonResume(data)) {
       data = convertToStandardJsonResume(data);
       user.resumeData = data;
       await user.save();
     }
 
-    const College = require("../models/College");
     const college = await College.findById(user.collegeId);
     const quotaLimit = college?.aiOptimizationQuota ?? 25;
 
@@ -896,7 +556,7 @@ router.post("/resume/ai-optimize", protect, enforceOnboarding, resumeRewriteLimi
     const { jobDescription } = req.body;
     let resumeData = req.body.resumeData || student.resumeData;
     if (!resumeData) {
-      resumeData = getDefaultResumeData(student);
+      resumeData = getDefaultResumeData(student, await getCollegeName(student.collegeId));
     } else if (!isStandardJsonResume(resumeData)) {
       resumeData = convertToStandardJsonResume(resumeData);
     }
@@ -906,7 +566,6 @@ router.post("/resume/ai-optimize", protect, enforceOnboarding, resumeRewriteLimi
     }
 
     // Check quota
-    const College = require("../models/College");
     const college = await College.findById(student.collegeId);
     const quotaLimit = college?.aiOptimizationQuota ?? 25;
 

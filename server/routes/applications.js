@@ -12,6 +12,7 @@ const { calculateRuleBasedScore } = require("../services/ats");
 
 const paginate = require("../middleware/paginate");
 const { enforceOnboarding } = require("../middleware/onboarded");
+const { requirePasswordChanged } = require("../middleware/requirePasswordChanged");
 const { logAudit } = require("../middleware/auditLogger");
 
 // @route   GET /api/applications
@@ -51,7 +52,7 @@ router.get("/", protect, paginate(), async (req, res) => {
 });
 
 // @route   POST /api/applications
-router.post("/", protect, enforceOnboarding, requireRole("student"), async (req, res) => {
+router.post("/", protect, requirePasswordChanged, enforceOnboarding, requireRole("student"), async (req, res) => {
   try {
     const { jobId } = req.body;
     
@@ -76,11 +77,8 @@ router.post("/", protect, enforceOnboarding, requireRole("student"), async (req,
       stageHistory: [{ stage: "applied", changedAt: new Date() }]
     });
 
-    job.applicationCount += 1;
-    await job.save();
-
-    req.user.applicationCount += 1;
-    await req.user.save();
+    await Job.updateOne({ _id: job._id }, { $inc: { applicationCount: 1 } });
+    await User.updateOne({ _id: req.user._id }, { $inc: { applicationCount: 1 } });
 
     res.status(201).json(app);
   } catch (error) {

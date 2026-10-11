@@ -38,8 +38,19 @@ router.get("/", protect, paginate(), cacheMiddleware(60), async (req, res) => {
 // @route   POST /api/companies
 router.post("/", protect, requireRole("coordinator"), async (req, res) => {
   try {
+    // Whitelist client-settable fields; collegeId is always derived from the
+    // authenticated user so a coordinator can't create a cross-tenant company.
+    const allowedFields = [
+      "name", "status", "expectedVisitDate", "publicData", "historicalData",
+      "contactPerson", "contactEmail", "contactPhone", "notes"
+    ];
+    const companyData = {};
+    allowedFields.forEach(field => {
+      if (req.body[field] !== undefined) companyData[field] = req.body[field];
+    });
+
     const company = await Company.create({
-      ...req.body,
+      ...companyData,
       collegeId: req.user.collegeId
     });
     // Evict cached company listings for this tenant

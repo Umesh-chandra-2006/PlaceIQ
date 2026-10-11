@@ -6,14 +6,14 @@ import { Loader2, ShieldCheck, Key, AlertCircle } from 'lucide-react';
 const SetupAccount = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  
+
   const email = searchParams.get('email');
   const token = searchParams.get('token');
 
   const [verifying, setVerifying] = useState(true);
   const [error, setError] = useState('');
   const [userData, setUserData] = useState(null);
-  
+
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -39,8 +39,8 @@ const SetupAccount = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (password.length < 6) {
-      alert("Password must be at least 6 characters long.");
+    if (password.length < 8) {
+      alert("Password must be at least 8 characters long.");
       return;
     }
     if (password !== confirmPassword) {
@@ -85,7 +85,7 @@ const SetupAccount = () => {
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-white font-mono">Setup Failed</h2>
           <p className="text-sm text-red-400 mt-2 font-medium leading-relaxed">{error}</p>
-          <button 
+          <button
             onClick={() => navigate('/login')}
             className="mt-6 inline-flex items-center gap-1.5 px-4 py-2 border border-zinc-800 rounded text-sm bg-zinc-900 hover:bg-zinc-800 hover:text-white transition-colors text-zinc-300 font-semibold"
           >
@@ -124,7 +124,7 @@ const SetupAccount = () => {
                 id="new-password"
                 type="password"
                 required
-                placeholder="Minimum 6 characters"
+                placeholder="Minimum 8 characters"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-colors font-mono"

@@ -120,8 +120,20 @@ router.post("/", protect, requireRole("coordinator"), async (req, res) => {
       }
     }
 
+    // Whitelist client-settable fields; never let the client set server-managed
+    // fields such as urgencyScore, applicationCount, autoScraped or collegeId.
+    const allowedFields = [
+      "title", "company", "description", "stipend", "ctc", "location",
+      "deadline", "status", "jobType", "workMode", "duration", "eligibility",
+      "rolesAndResponsibilities", "requirements", "additionalInfo", "aiSummary", "sourceUrl"
+    ];
+    const jobData = {};
+    allowedFields.forEach(field => {
+      if (req.body[field] !== undefined) jobData[field] = req.body[field];
+    });
+
     const job = await Job.create({
-      ...req.body,
+      ...jobData,
       collegeId: req.user.collegeId,
       postedBy: req.user._id
     });

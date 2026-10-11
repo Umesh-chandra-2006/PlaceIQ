@@ -9,15 +9,21 @@ const crypto = require("crypto");
 const User = require("../models/User");
 const College = require("../models/College");
 const { protect } = require("../middleware/auth");
-const { sendEmail } = require("../services/notify");
+const { sendEmail, renderEmail } = require("../services/notify");
+const { validatePassword } = require("../utils/password");
+const { getClientOrigin } = require("../utils/clientOrigin");
 const cacheMiddleware = require("../middleware/cache");
 
+// Coerce a user-supplied value to a plain string. Combined with the global
+// mongo-sanitizer this guarantees query fields can never be objects/operators.
+const asStr = (v) => (typeof v === "string" ? v : "");
 
 
 // @route   POST /api/auth/login
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const email = asStr(req.body.email);
+    const password = asStr(req.body.password);
     const user = await User.findOne({ email });
 
     if (user && (await bcrypt.compare(password, user.passwordHash))) {
@@ -50,6 +56,8 @@ router.post("/login", async (req, res) => {
         subRole: user.subRole,
         collegeId: user.collegeId,
         hasCompletedTour: user.hasCompletedTour || false,
+        mustChangePassword: user.mustChangePassword || false,
+        isOnboarded: user.isOnboarded || false,
         token: jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "24h" })
       });
     } else {
@@ -65,7 +73,8 @@ router.post("/login", async (req, res) => {
 // @desc    Verify setup token and email
 router.get("/setup-verify", async (req, res) => {
   try {
-    const { email, token } = req.query;
+    const email = asStr(req.query.email);
+    const token = asStr(req.query.token);
     if (!email || !token) {
       return res.status(400).json({ error: "Email and token are required." });
     }
@@ -91,13 +100,15 @@ router.get("/setup-verify", async (req, res) => {
 // @desc    Complete account setup by setting password
 router.post("/setup-complete", async (req, res) => {
   try {
-    const { email, token, password } = req.body;
+    const email = asStr(req.body.email);
+    const token = asStr(req.body.token);
+    const password = asStr(req.body.password);
     if (!email || !token || !password) {
       return res.status(400).json({ error: "Email, token, and password are required." });
     }
 
-    const user = await User.findOne({ 
-      email, 
+    const user = await User.findOne({
+      email,
       setupToken: token,
       $or: [
         { setupTokenExpiresAt: { $exists: false } },
@@ -109,9 +120,13 @@ router.post("/setup-complete", async (req, res) => {
       return res.status(404).json({ error: "Invalid or expired setup token." });
     }
 
+    const passwordError = validatePassword(password);
+    if (passwordError) return res.status(400).json({ error: passwordError });
+
     const salt = await bcrypt.genSalt(10);
     user.passwordHash = await bcrypt.hash(password, salt);
     user.isSetup = true;
+    user.mustChangePassword = false;
     user.setupToken = undefined; // clear token
     user.setupTokenExpiresAt = undefined; // clear expiry
     
@@ -155,7 +170,8 @@ router.get("/college", protect, cacheMiddleware(300), async (req, res) => {
 // @desc    Change user password
 router.put("/change-password", protect, async (req, res) => {
   try {
-    const { currentPassword, newPassword } = req.body;
+    const currentPassword = asStr(req.body.currentPassword);
+    const newPassword = asStr(req.body.newPassword);
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ error: "Current password and new password are required." });
     }
@@ -170,14 +186,14 @@ router.put("/change-password", protect, async (req, res) => {
       return res.status(400).json({ error: "Invalid current password." });
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: "New password must be at least 6 characters long." });
-    }
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) return res.status(400).json({ error: passwordError });
 
     const salt = await bcrypt.genSalt(10);
     user.passwordHash = await bcrypt.hash(newPassword, salt);
+    user.mustChangePassword = false;
     await user.save();
-    
+
     res.json({ message: "Password updated successfully." });
   } catch (error) {
     console.error("Change Password Error:", error);
@@ -189,7 +205,7 @@ router.put("/change-password", protect, async (req, res) => {
 // @desc    Generate password reset token and send email
 router.post("/forgot-password", async (req, res) => {
   try {
-    const { email } = req.body;
+    const email = asStr(req.body.email);
     if (!email) {
       return res.status(400).json({ error: "Email is required." });
     }
@@ -204,26 +220,16 @@ router.post("/forgot-password", async (req, res) => {
     user.resetPasswordExpires = Date.now() + 3600000; // 1 hour expiration
     await user.save();
 
-    const clientUrl = process.env.CLIENT_URL || "http://localhost:3000";
-    const resetUrl = `${clientUrl}/reset-password?email=${encodeURIComponent(email)}&token=${token}`;
+    const resetUrl = `${getClientOrigin(req)}/reset-password?email=${encodeURIComponent(user.email)}&token=${token}`;
 
     const emailSubject = "PlaceIQ: Reset Your Password";
-    const emailText = "You are receiving this email because you (or someone else) requested a password reset for your PlaceIQ account.\n\n" +
-      "Please click on the following link, or paste it into your browser to complete the process:\n\n" +
-      `${resetUrl}\n\n` +
-      "If you did not request this, please ignore this email and your password will remain unchanged.\n";
-    
-    const emailHtml = `
-      <div style="font-family: sans-serif; padding: 20px; color: #18181b;">
-        <h2 style="color: #4f46e5;">Password Reset Request</h2>
-        <p>You requested a password reset for your PlaceIQ account.</p>
-        <p>Please click the button below to set a new password. This link is valid for 1 hour.</p>
-        <div style="margin: 24px 0;">
-          <a href="${resetUrl}" style="background-color: #4f46e5; color: white; padding: 10px 20px; text-decoration: none; border-radius: 4px; font-weight: bold; display: inline-block;">Reset Password</a>
-        </div>
-        <p style="color: #71717a; font-size: 12px; margin-top: 24px;">If you didn't request this, you can safely ignore this email.</p>
-      </div>
-    `;
+    const paragraphs = [
+      "You (or someone else) requested a password reset for your PlaceIQ account.",
+      "Use the button below to choose a new password. This link is valid for 1 hour.",
+      "If you didn't request this, you can safely ignore this email; your password will stay the same."
+    ];
+    const emailText = `${paragraphs.join("\n\n")}\n\n${resetUrl}\n`;
+    const emailHtml = renderEmail({ title: "Password Reset Request", paragraphs, button: { label: "Reset Password", url: resetUrl } });
 
     await sendEmail(user.email, emailSubject, emailText, emailHtml);
     res.json({ message: "If an account exists with that email, a reset link has been sent." });
@@ -237,7 +243,9 @@ router.post("/forgot-password", async (req, res) => {
 // @desc    Reset password using token
 router.post("/reset-password", async (req, res) => {
   try {
-    const { email, token, password } = req.body;
+    const email = asStr(req.body.email);
+    const token = asStr(req.body.token);
+    const password = asStr(req.body.password);
     if (!email || !token || !password) {
       return res.status(400).json({ error: "Email, token, and new password are required." });
     }
@@ -252,14 +260,14 @@ router.post("/reset-password", async (req, res) => {
       return res.status(400).json({ error: "Invalid reset token or token has expired." });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({ error: "Password must be at least 6 characters long." });
-    }
+    const passwordError = validatePassword(password);
+    if (passwordError) return res.status(400).json({ error: passwordError });
 
     const salt = await bcrypt.genSalt(10);
     user.passwordHash = await bcrypt.hash(password, salt);
     user.resetPasswordToken = undefined;
     user.resetPasswordExpires = undefined;
+    user.mustChangePassword = false;
     if (!user.isSetup) user.isSetup = true;
 
     await user.save();

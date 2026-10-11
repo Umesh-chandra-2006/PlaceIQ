@@ -3,7 +3,7 @@ import axios from '../../api/axios';
 import { Upload, ChevronRight, CheckCircle, Loader2, Plus, X } from 'lucide-react';
 
 const PREDEFINED_SKILLS = [
-  'Python', 'JavaScript', 'React', 'Node.js', 'Java', 'C++', 'SQL', 'Git', 'HTML/CSS', 
+  'Python', 'JavaScript', 'React', 'Node.js', 'Java', 'C++', 'SQL', 'Git', 'HTML/CSS',
   'Data Structures', 'Machine Learning', 'TypeScript', 'Docker', 'AWS'
 ];
 
@@ -13,7 +13,7 @@ const Onboarding = () => {
   const [collegeConfig, setCollegeConfig] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadSuccess, setUploadSuccess] = useState(false);
-  
+
   const [formData, setFormData] = useState({
     department: '',
     section: '',
@@ -29,6 +29,9 @@ const Onboarding = () => {
   const [customSkill, setCustomSkill] = useState('');
   const [showOtherInput, setShowOtherInput] = useState(false);
   const [file, setFile] = useState(null);
+  // Fields the placement cell already verified are read-only here.
+  const [verified, setVerified] = useState([]);
+  const isLocked = (field) => verified.includes(field);
 
   useEffect(() => {
     const fetchConfigAndProfile = async () => {
@@ -37,11 +40,12 @@ const Onboarding = () => {
           axios.get('/students/college-config'),
           axios.get('/students/me')
         ]);
-        
+
         const config = configRes.data;
         const profile = profileRes.data;
-        
+
         setCollegeConfig(config);
+        setVerified(profile.verifiedFields || []);
         setFormData({
           department: profile.branch || profile.department || (config.departments?.length > 0 ? config.departments[0] : ''),
           section: profile.section || '',
@@ -86,14 +90,16 @@ const Onboarding = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!file) return alert("Please upload your resume PDF.");
-    
+
     setLoading(true);
     setUploadProgress(0);
     const data = new FormData();
-    
+
     // Append all text form data
-    Object.keys(formData).forEach(key => data.append(key, formData[key]));
-    
+    Object.keys(formData)
+      .filter(key => !isLocked(key))
+      .forEach(key => data.append(key, formData[key]));
+
     // Append skills list
     data.append('skills', selectedSkills.join(', '));
     data.append('resume', file);
@@ -130,7 +136,7 @@ const Onboarding = () => {
       <div className="mb-10 text-center">
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">Welcome to PlaceIQ</h1>
         <p className="text-zinc-400 text-sm mt-2">Complete your profile to access the job feed.</p>
-        
+
         {/* Progress Bar steps */}
         <div className="flex items-center gap-2 mt-8 max-w-xs mx-auto">
           <div className={`h-1 flex-1 rounded-full ${step >= 1 ? 'bg-primary-500' : 'bg-zinc-800'}`}></div>
@@ -143,50 +149,60 @@ const Onboarding = () => {
         {step === 1 && (
           <div className="space-y-5 animate-fadeIn">
             <h2 className="text-base font-semibold text-zinc-200 mb-6 uppercase tracking-wider text-xs">Academic Details</h2>
+            {verified.length > 0 && (
+              <p className="text-xs text-zinc-400 bg-zinc-950 border border-zinc-800 rounded-md p-3 leading-relaxed">
+                Greyed-out details were provided by your placement cell and can only be changed by your coordinator.
+                If anything is wrong, contact them before applying to jobs.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-5">
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">Department</label>
-                <select 
-                  required 
-                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950" 
-                  value={formData.department} 
+                <select
+                  required
+                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950"
+                  value={formData.department}
+                  disabled={isLocked('department')}
                   onChange={e => setFormData({...formData, department: e.target.value})}
                 >
-                  {collegeConfig.departments.map(d => (
+                  {[...new Set([...(formData.department ? [formData.department] : []), ...collegeConfig.departments])].map(d => (
                     <option key={d} value={d}>{d}</option>
                   ))}
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">Section</label>
-                <input 
-                  required 
-                  type="text" 
-                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950 placeholder-zinc-600 font-mono" 
-                  value={formData.section} 
-                  onChange={e => setFormData({...formData, section: e.target.value})} 
-                  placeholder="e.g. A" 
+                <input
+                  required
+                  type="text"
+                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950 placeholder-zinc-600 font-mono"
+                  value={formData.section}
+                  disabled={isLocked('section')}
+                  onChange={e => setFormData({...formData, section: e.target.value})}
+                  placeholder="e.g. A"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">Roll Number</label>
-                <input 
-                  required 
-                  type="text" 
-                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950" 
-                  value={formData.rollNumber} 
-                  onChange={e => setFormData({...formData, rollNumber: e.target.value})} 
+                <input
+                  required
+                  type="text"
+                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950"
+                  value={formData.rollNumber}
+                  disabled={isLocked('rollNumber')}
+                  onChange={e => setFormData({...formData, rollNumber: e.target.value})}
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">Current CGPA (Out of {collegeConfig.cgpaScale})</label>
-                <input 
-                  required 
-                  type="number" 
-                  step="0.01" 
-                  max={collegeConfig.cgpaScale} 
-                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950" 
-                  value={formData.cgpa} 
+                <input
+                  required
+                  type="number"
+                  step="0.01"
+                  max={collegeConfig.cgpaScale}
+                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950"
+                  value={formData.cgpa}
+                  disabled={isLocked('cgpa')}
                   onChange={e => {
                     let val = e.target.value;
                     if (val !== "") {
@@ -196,17 +212,17 @@ const Onboarding = () => {
                       }
                     }
                     setFormData({...formData, cgpa: val});
-                  }} 
+                  }}
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">Phone Number</label>
-                <input 
-                  type="tel" 
-                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950 placeholder-zinc-600" 
-                  value={formData.phone} 
-                  onChange={e => setFormData({...formData, phone: e.target.value})} 
-                  placeholder="e.g. +91 9876543210" 
+                <input
+                  type="tel"
+                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950 placeholder-zinc-600"
+                  value={formData.phone}
+                  onChange={e => setFormData({...formData, phone: e.target.value})}
+                  placeholder="e.g. +91 9876543210"
                 />
               </div>
             </div>
@@ -220,14 +236,15 @@ const Onboarding = () => {
             <div className="grid grid-cols-2 gap-5">
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">10th %</label>
-                <input 
-                  required 
-                  type="number" 
-                  step="0.1" 
-                  max="100" 
+                <input
+                  required
+                  type="number"
+                  step="0.1"
+                  max="100"
                   min="0"
-                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950" 
-                  value={formData.tenthPercent} 
+                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950"
+                  value={formData.tenthPercent}
+                  disabled={isLocked('tenthPercent')}
                   onChange={e => {
                     let val = e.target.value;
                     if (val !== "") {
@@ -237,19 +254,20 @@ const Onboarding = () => {
                       }
                     }
                     setFormData({...formData, tenthPercent: val});
-                  }} 
+                  }}
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">12th %</label>
-                <input 
-                  required 
-                  type="number" 
-                  step="0.1" 
-                  max="100" 
+                <input
+                  required
+                  type="number"
+                  step="0.1"
+                  max="100"
                   min="0"
-                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950" 
-                  value={formData.twelfthPercent} 
+                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950"
+                  value={formData.twelfthPercent}
+                  disabled={isLocked('twelfthPercent')}
                   onChange={e => {
                     let val = e.target.value;
                     if (val !== "") {
@@ -259,18 +277,19 @@ const Onboarding = () => {
                       }
                     }
                     setFormData({...formData, twelfthPercent: val});
-                  }} 
+                  }}
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">Active Backlogs</label>
-                <input 
-                  required 
-                  type="number" 
-                  min="0" 
-                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950" 
-                  value={formData.activeBacklogs} 
-                  onChange={e => setFormData({...formData, activeBacklogs: e.target.value})} 
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  className="w-full px-3 py-2 border border-zinc-800 rounded-md text-sm font-mono focus:outline-none focus:border-zinc-700 focus:ring-1 focus:ring-zinc-700 text-zinc-100 bg-zinc-950"
+                  value={formData.activeBacklogs}
+                  disabled={isLocked('activeBacklogs')}
+                  onChange={e => setFormData({...formData, activeBacklogs: e.target.value})}
                 />
               </div>
             </div>
@@ -278,7 +297,7 @@ const Onboarding = () => {
             {/* Skills Tagging Interface */}
             <div className="pt-2">
               <label className="block text-xs font-semibold text-zinc-400 mb-2 uppercase tracking-wider">Select Skills</label>
-              
+
               <div className="flex flex-wrap gap-2 mb-4 bg-zinc-950 p-3 rounded-lg border border-zinc-800">
                 {PREDEFINED_SKILLS.map(skill => {
                   const isSelected = selectedSkills.includes(skill);
@@ -288,8 +307,8 @@ const Onboarding = () => {
                       type="button"
                       onClick={() => toggleSkill(skill)}
                       className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                        isSelected 
-                          ? 'bg-primary-500/10 text-primary-400 border border-primary-500/30' 
+                        isSelected
+                          ? 'bg-primary-500/10 text-primary-400 border border-primary-500/30'
                           : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:bg-zinc-800'
                       }`}
                     >
@@ -301,8 +320,8 @@ const Onboarding = () => {
                   type="button"
                   onClick={() => setShowOtherInput(!showOtherInput)}
                   className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
-                    showOtherInput 
-                      ? 'bg-zinc-800 text-zinc-200 border-zinc-700' 
+                    showOtherInput
+                      ? 'bg-zinc-800 text-zinc-200 border-zinc-700'
                       : 'bg-zinc-950 text-zinc-500 border-dashed border-zinc-800 hover:text-zinc-300'
                   }`}
                 >
@@ -364,7 +383,7 @@ const Onboarding = () => {
           <div className="space-y-5 animate-fadeIn">
             <h2 className="text-base font-semibold text-zinc-200 mb-2 uppercase tracking-wider text-xs">Upload Resume</h2>
             <p className="text-zinc-400 text-sm mb-6 leading-relaxed">Upload your PDF resume. Our ATS parser will extract key information and match you with eligible listings automatically.</p>
-            
+
             {uploadSuccess ? (
               <div className="border border-emerald-500/30 bg-emerald-500/10 text-primary-400 p-8 rounded-lg flex flex-col items-center justify-center text-center gap-3 animate-fadeIn">
                 <CheckCircle size={48} className="text-primary-500" />
@@ -388,7 +407,7 @@ const Onboarding = () => {
                       <span>{uploadProgress}%</span>
                     </div>
                     <div className="w-full bg-zinc-950 border border-zinc-800 rounded-full h-2 overflow-hidden">
-                      <div 
+                      <div
                         className="bg-primary-500 h-full rounded-full transition-all duration-300"
                         style={{ width: `${uploadProgress}%` }}
                       />

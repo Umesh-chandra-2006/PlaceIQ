@@ -2,6 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  /* Read-only form fields (e.g. coordinator-verified academic details) */
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
 body {
   margin: 0;
   background-color: #09090b; /* zinc-950 */

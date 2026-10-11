@@ -173,9 +173,14 @@ router.put("/college-settings", protect, requireRole("admin"), async (req, res) 
 });
 
 // @route   POST /api/admin/upgrade-simulation
-// @desc    Simulate upgrading a college to the paid plan (developer testing)
-router.post("/upgrade-simulation", protect, requireRole("superadmin", "admin"), async (req, res) => {
+// @desc    Simulate upgrading a college to the paid plan (developer testing ONLY).
+//          Disabled in production and restricted to superadmin so it can never be
+//          used to self-grant the paid tier.
+router.post("/upgrade-simulation", protect, requireRole("superadmin"), async (req, res) => {
   try {
+    if (process.env.NODE_ENV === "production") {
+      return res.status(403).json({ error: "This endpoint is disabled in production." });
+    }
     const User = require("../models/User");
     const user = await User.findById(req.user.id);
     if (!user.collegeId) {
@@ -298,10 +303,13 @@ router.get("/coordinators", protect, requireRole("admin"), async (req, res) => {
       return res.status(400).json({ error: "Admin does not belong to any college." });
     }
 
+    // .lean() returns plain objects so the schema's toJSON transform (which strips
+    // setupToken) does not apply — the provisioning admin legitimately needs the
+    // token to rebuild a pending coordinator's setup link.
     const coordinators = await User.find({
       collegeId: adminUser.collegeId,
       role: "coordinator"
-    }).select("name email isSetup setupToken");
+    }).select("name email isSetup setupToken").lean();
 
     res.json(coordinators);
   } catch (error) {
