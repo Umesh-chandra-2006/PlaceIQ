@@ -2,7 +2,7 @@
 
 Living handoff document. Update it at the end of every working session so the next one can pick up without re-deriving context.
 
-_Last updated: 2026-10-11_
+_Last updated: 2026-12-27_
 
 ---
 
@@ -20,7 +20,28 @@ Turn PlaceIQ into a product that real college Training & Placement Officers (TPO
 | 6 | Pilot with one TPO | ⏳ Not started |
 | — | Switch scraper to Scrapling (D4vinci) | 💤 Deferred by user |
 
-## Verification status (end of last session)
+## Session 3 (2026-12-27): pilot blockers and paid licences
+
+**Done:** eligibility enforced on apply; private résumé/offer files (`/api/files`); WhatsApp to eligible students only; safe `npm run seed`; the college licence as the only source of truth (`services/licence.js`: expiry, 14-day grace, job and student limits, paid features); invoices, payments, quote requests and renewal reminders (`routes/billing.js`, `cron/renewalReminder.js`); employer/CTC for manual placements; NIRF intake figures; scraper key; restricted LaTeX compiler (`services/latex.js`); one app bundle per role; toasts instead of `alert()`.
+
+**Verified:** 202/202 server tests, eslint clean, client build with warnings as errors, and a browser click-through on an in-memory MongoDB (quote → invoice → payment → reports unlocked; résumé publish and open; manual placement → NAAC CSV).
+
+**Not verified:** real SMTP, Cloudinary private uploads, `migrate:files` against real files, Twilio, a real `pdflatex`, Docker image builds.
+
+**Behaviour changes to know about**
+- Analytics and NAAC/NIRF reports need a paid licence. Colleges already marked paid with no expiry date keep access.
+- `User.subRole` is gone; old values in the database are ignored.
+- Changing a password signs out other devices. Suspending a college signs out its users.
+- Never add `Content-Disposition` to the PDF routes: IDM (common on student PCs) then swallows the response.
+
+### Deploying session 3
+1. Set `SCRAPER_API_KEY` (same value on server and scraper), Cloudinary variables, optional `SALES_EMAIL`, `TWILIO_WHATSAPP_TEMPLATE_SID`.
+2. Back up the database, deploy, then `npm run migrate:files` (dry run) and review it before `-- --apply`.
+3. Set an expiry date for each paid college under Colleges → ⋮ → Licence & Billing.
+
+---
+
+## Verification status (session 2)
 
 - Server: `cd server && npm test`: **157/157 tests pass, 18 suites**. `npx eslint .` is clean.
 - Client: the dev server (`npm start`, which runs the eslint plugin) recompiled with no warnings after the session 2 change. Standalone `npx eslint` hung on this machine and `CI=true npm run build` was not re-run in session 2; run the build before deploying.
@@ -112,22 +133,17 @@ How to repeat it: the Chrome extension was not connected, so the run used Python
 3. Create the pilot college as "paid" (or un-hide the Analytics link) so the TPO can reach the accreditation reports.
 4. Smoke-test in production: import one real student, confirm the invite email arrives, activate, and download both reports. The local click-through (session 2) did not cover email delivery.
 
-## Working tree state (end of session 2, 2026-10-11)
+## Working tree state (end of session 3)
 
-Branch `feat/pilot-readiness`, last commit `7c60a13`, not pushed. **Session 2's changes are uncommitted**: `client/src/components/coordinator/Batches.js`, `server/routes/students.js`, `server/__tests__/routes/provisioning.test.js`, `progress.md`. Review `git diff`, run `CI=true npm run build` in `client/`, then commit.
+Branch `feat/pilot-readiness`, everything committed, not pushed.
 
 ## Known gaps / next steps
 
-- **Decide on report access for free coordinators** (see "Observed, not changed"): show the Analytics link to everyone, or make the pilot college paid.
-- Let coordinators record employer and CTC when marking a student placed manually, so NAAC rows aren't blank.
-- Replace `alert()` validation on `/setup-account`, onboarding and profile with inline messages.
 - Fix the roster table's horizontal overflow at 1366 px.
 
 - **Rotate API keys.** `server/scratch/test-keys.js` (git-ignored, never committed) contains Groq/Gemini keys. Rotate them, then delete the file.
-- NIRF intake/admission numbers aren't tracked; TPOs must fill those columns manually. Consider adding intake per batch.
 - Invite emails are sent in-process after the import response. A job queue (e.g. BullMQ + Redis) would give retries.
-- The LaTeX compile service relies on a command denylist; it should be sandboxed properly.
-- The admin "upgrade" button now returns 403 by design. Real billing is not built.
+- Not started: privacy policy/terms/consent, student data export and deletion (need legal advice), error monitoring, 2FA for admins, Node 18 and CRA upgrades, client tests.
 - Item 6: pilot with one TPO. Gather feedback on CSV format, report columns and the invite flow.
 - Scrapling migration: deferred; revisit when the user asks.
 - Untracked `scraper-service/test-playwright.py` and `test-scrape.py` predate this work and were left as-is.
@@ -137,5 +153,5 @@ Branch `feat/pilot-readiness`, last commit `7c60a13`, not pushed. **Session 2's 
 - Windows repo with **CRLF** line endings in many files. When scripting edits, normalise `\r\n` and restore it on write.
 - PowerShell 5.1 `Set-Content -Encoding utf8` writes a BOM; use `[IO.File]::WriteAllText` with a BOM-less encoding when scripting edits.
 - The CRA dev server takes several minutes to compile on this machine, and Playwright's `networkidle` never fires against it; wait on selectors instead.
-- Tests use mongodb-memory-server. The first run downloads a MongoDB binary and can time out; just re-run.
+- Tests use mongodb-memory-server. Launchers outside `server/` must set `MONGOMS_SYSTEM_BINARY` to the binary in `server/node_modules/.cache/mongodb-memory-server`, or they download another 780 MB copy.
 - Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.

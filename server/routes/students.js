@@ -3,9 +3,8 @@ const router = express.Router();
 const multer = require("multer");
 const pdfParse = require("pdf-parse");
 const fs = require("fs");
-const latex = require("node-latex");
+const { compileLatex: runLatex } = require("../services/latex");
 const PDFDocument = require("pdfkit");
-const { Readable } = require("stream");
 const User = require("../models/User");
 const { protect } = require("../middleware/auth");
 const { enforceOnboarding } = require("../middleware/onboarded");
@@ -333,25 +332,13 @@ function compileFallbackPdf(latexSource, studentName) {
   });
 }
 
-function compileLatex(latexSource, studentName) {
-  return new Promise((resolve, reject) => {
-    const input = Readable.from([latexSource]);
-    const pdfStream = latex(input);
-    const chunks = [];
-    
-    pdfStream.on("data", (chunk) => chunks.push(chunk));
-    pdfStream.on("end", () => resolve({ buffer: Buffer.concat(chunks), fallback: false }));
-    
-    pdfStream.on("error", async (err) => {
-      console.warn("LaTeX compilation failed, falling back to PDFKit:", err.message);
-      try {
-        const fallbackBuffer = await compileFallbackPdf(latexSource, studentName);
-        resolve({ buffer: fallbackBuffer, fallback: true });
-      } catch (fallbackErr) {
-        reject(fallbackErr);
-      }
-    });
-  });
+async function compileLatex(latexSource, studentName) {
+  try {
+    return { buffer: await runLatex(latexSource), fallback: false };
+  } catch (err) {
+    console.warn("LaTeX compilation failed, using the preview fallback:", err.message);
+    return { buffer: await compileFallbackPdf(latexSource, studentName), fallback: true };
+  }
 }
 
 function isSafeLatex(source) {
