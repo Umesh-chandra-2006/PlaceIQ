@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import axios from '../../../api/axios';
+import IntakeEditor from './IntakeEditor';
 import { FileSpreadsheet, Loader2, Info } from 'lucide-react';
 
 const REPORTS = [
@@ -14,7 +15,7 @@ const REPORTS = [
     id: 'nirf',
     endpoint: '/export/nirf-placement',
     title: 'NIRF — Graduation outcomes',
-    description: 'Per graduating year and department: graduating, placed, placement %, median / highest / average salary, higher studies.',
+    description: 'Per graduating year and department: graduating, placed, placement %, median / highest / average salary, higher studies, intake.',
     filename: 'NIRF_placement_outcomes',
   },
 ];
@@ -108,12 +109,17 @@ const AccreditationReports = () => {
         ))}
       </div>
 
+      <details className="border border-zinc-800 rounded-md p-4 bg-zinc-900/40">
+        <summary className="text-sm font-medium text-zinc-200 cursor-pointer">Intake and admission figures for NIRF</summary>
+        <div className="mt-3"><IntakeEditor /></div>
+      </details>
+
       <p className="text-[11px] text-zinc-500 leading-relaxed flex items-start gap-1.5">
         <Info size={12} className="mt-0.5 flex-shrink-0" />
         <span>
           Students are grouped by graduation year. A student counts as placed with a full-time or PPO offer (internships don&apos;t count)
           or when their outcome is set to placed. Packages use the verified offer-letter CTC where available; salary ranges use the lower bound.
-          Mark students who went for higher studies via &quot;Edit Academic Record&quot; in the student directory. Review the file before submitting.
+          Record higher studies, and employers for offers made outside PlaceIQ, via &quot;Edit Academic Record&quot; in the student directory. Review the file before submitting.
         </span>
       </p>
     </div>

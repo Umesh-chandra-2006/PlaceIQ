@@ -24,6 +24,8 @@ const PLACEMENT_STATUSES = [
   { value: 'opted_out', label: 'Opted out' },
 ];
 
+const PLACED = ['placed_on_campus', 'placed_off_campus'];
+
 const toFormValue = (v) => (v === undefined || v === null ? '' : String(v));
 
 /**
@@ -32,7 +34,12 @@ const toFormValue = (v) => (v === undefined || v === null ? '' : String(v));
  */
 const AcademicRecordModal = ({ student, onClose, onSaved }) => {
   const [form, setForm] = useState(() => {
-    const initial = { placementStatus: student.placementStatus || 'not_placed' };
+    const offer = student.offers?.[0];
+    const initial = {
+      placementStatus: student.placementStatus || 'not_placed',
+      offerCompany: offer?.company || '',
+      offerCtc: offer?.ctc || ''
+    };
     FIELDS.forEach(f => { initial[f.key] = toFormValue(student[f.key]); });
     return initial;
   });
@@ -49,6 +56,11 @@ const AcademicRecordModal = ({ student, onClose, onSaved }) => {
       if (form[f.key] !== toFormValue(student[f.key]) && form[f.key] !== '') payload[f.key] = form[f.key];
     });
     if (form.placementStatus !== (student.placementStatus || 'not_placed')) payload.placementStatus = form.placementStatus;
+    const offer = student.offers?.[0];
+    if (PLACED.includes(form.placementStatus) &&
+        (form.offerCompany !== (offer?.company || '') || form.offerCtc !== (offer?.ctc || ''))) {
+      payload.offer = { company: form.offerCompany, ctc: form.offerCtc };
+    }
 
     if (Object.keys(payload).length === 0) {
       onClose();
@@ -116,6 +128,26 @@ const AcademicRecordModal = ({ student, onClose, onSaved }) => {
               {PLACEMENT_STATUSES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
             </select>
           </div>
+
+          {PLACED.includes(form.placementStatus) && (
+            <>
+              <div>
+                <label htmlFor="offer-company" className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">Employer</label>
+                <input id="offer-company" type="text" maxLength="200" value={form.offerCompany}
+                  onChange={e => setForm({ ...form, offerCompany: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-100 focus:outline-none focus:border-zinc-700" />
+              </div>
+              <div>
+                <label htmlFor="offer-ctc" className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">Package</label>
+                <input id="offer-ctc" type="text" maxLength="50" placeholder="e.g. 6.5 LPA" value={form.offerCtc}
+                  onChange={e => setForm({ ...form, offerCtc: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-100 focus:outline-none focus:border-zinc-700" />
+              </div>
+              <p className="col-span-2 text-xs text-zinc-500">
+                For NAAC and NIRF reports. Leave blank if the offer is already recorded on a PlaceIQ application.
+              </p>
+            </>
+          )}
 
           <div className="col-span-2 pt-2 flex justify-end gap-2">
             <button type="button" onClick={onClose} className="px-4 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded transition-colors">

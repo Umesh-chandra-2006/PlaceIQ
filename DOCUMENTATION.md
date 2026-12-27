@@ -107,7 +107,9 @@ PAGINATION_DEFAULTS: { DEFAULT_LIMIT: 20, MAX_LIMIT: 100 }
 ```
 
 ### Coordinator Tiers
-| Feature | Free (`coordinator_free`) | Paid (`coordinator_paid`) |
+The college's licence decides this (`services/licence.js`). A paid licence keeps working for 14 days after it expires.
+
+| Feature | Free or expired | Paid |
 |---|---|---|
 | Job postings | 5 max active | Unlimited |
 | AI summarization | ✅ | ✅ |
@@ -126,7 +128,6 @@ PAGINATION_DEFAULTS: { DEFAULT_LIMIT: 20, MAX_LIMIT: 100 }
 | `name`, `email` | String | `email` indexed, unique |
 | `passwordHash` | String | bcrypt hashed |
 | `role` | String | `superadmin`, `admin`, `coordinator`, `student` |
-| `subRole` | String | `coordinator_free`, `coordinator_paid` |
 | `collegeId` | ObjectId | Tenant scoping |
 | `isSetup` | Boolean | Account activation status |
 | `setupToken`, `setupTokenExpires` | String, Date | Magic link provisioning |
@@ -167,6 +168,8 @@ PAGINATION_DEFAULTS: { DEFAULT_LIMIT: 20, MAX_LIMIT: 100 }
 |---|---|---|
 | `name`, `emailDomain` | String | Institution identity |
 | `licenceStatus` | Enum | `free`, `paid`, `expired` |
+| `licenceExpiresAt` | Date | Blank = never expires |
+| `studentLimit` | Number | Active students allowed; blank = unlimited |
 | `departments` | [String] | Configured by admin |
 | `cgpaScale` | Number | 5 or 10 |
 | `aiReviewQuota` | Number | Monthly AI reviews per student (default: 3) |
@@ -235,7 +238,24 @@ All protected routes require `Authorization: Bearer <token>` header.
 | `PUT` | `/college-settings` | Update departments / CGPA scale | Admin |
 | `POST` | `/coordinators` | Provision a coordinator | Admin |
 | `GET` | `/coordinators` | List college coordinators | Admin |
-| `POST` | `/upgrade-simulation` | Simulate plan upgrade (dev) | Superadmin/Admin |
+
+### Billing (`/api/billing`)
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| `GET` | `/me` | Own plan, invoices, open quote request | Admin |
+| `POST` | `/quote-requests` | Request a quote | Admin |
+| `GET` | `/quote-requests` | Open quote requests | Superadmin |
+| `POST` | `/quote-requests/:id/close` | Dismiss a request | Superadmin |
+| `GET` / `PUT` | `/colleges/:id` | A college's licence and billing details | Superadmin |
+| `POST` | `/colleges/:id/invoices` | Record an issued invoice | Superadmin |
+| `POST` | `/invoices/:id/pay` | Record payment and activate the licence | Superadmin |
+| `POST` | `/invoices/:id/void` | Void an unpaid invoice | Superadmin |
+
+### Files (`/api/files`)
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| `GET` | `/resume/:studentId` | Résumé PDF | The student, their college's staff |
+| `GET` | `/offer/:applicationId` | Offer letter PDF | The student, their college's staff |
 
 ### Jobs (`/api/jobs`) — 8 endpoints
 
@@ -336,7 +356,7 @@ All protected routes require `Authorization: Bearer <token>` header.
 | Layer | Implementation |
 |---|---|
 | **Authentication** | JWT (7-day expiry) with bcrypt password hashing |
-| **Authorization** | Role-based middleware (`requireRole`) + tier checks (`requirePaid`) |
+| **Authorization** | Role-based middleware (`requireRole`) + licence checks (`requireFeature`) |
 | **Rate Limiting** | 20 requests / 15 minutes on all auth endpoints |
 | **Security Headers** | Helmet.js (CSP, HSTS, X-Frame-Options, X-Content-Type-Options) |
 | **CORS** | Restricted to `CLIENT_URL` origin with credentials |

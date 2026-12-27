@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import toast from 'react-hot-toast';
 import axios from '../../api/axios';
 import { MapPin, DollarSign, Calendar, CheckCircle, Loader2, Zap, X } from 'lucide-react';
 
@@ -42,7 +43,7 @@ const JobCard = ({ job, onOpenDetails, onApplySuccess }) => {
       setAiResult(data);
       setShowAiModal(true);
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to perform AI Review");
+      toast.error(error.response?.data?.error || "Failed to perform AI Review");
     } finally {
       setAiReviewing(false);
     }
@@ -55,7 +56,7 @@ const JobCard = ({ job, onOpenDetails, onApplySuccess }) => {
       setApplied(true);
       if (onApplySuccess) onApplySuccess(job._id);
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to apply");
+      toast.error(error.response?.data?.error || "Failed to apply");
     } finally {
       setApplying(false);
     }
@@ -78,7 +79,7 @@ const JobCard = ({ job, onOpenDetails, onApplySuccess }) => {
       setApplied(true);
       if (onApplySuccess) onApplySuccess(job._id);
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to submit application");
+      toast.error(error.response?.data?.error || "Failed to submit application");
     } finally {
       setApplying(false);
     }

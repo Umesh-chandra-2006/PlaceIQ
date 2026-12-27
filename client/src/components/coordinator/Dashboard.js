@@ -1,10 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import axios from '../../api/axios';
-import { useAuth } from '../../context/AuthContext';
 import { AlertCircle, Clock } from 'lucide-react';
 
 const Dashboard = () => {
-  const { user } = useAuth();
   const [stats, setStats] = useState({
     totalStudents: 0,
     placedStudents: 0,
@@ -53,7 +51,7 @@ const Dashboard = () => {
       }
     };
     fetchStats();
-  }, [user.subRole]);
+  }, []);
 
   if (loading) {
     return (

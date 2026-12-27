@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import { Loader2, ShieldAlert, Key } from 'lucide-react';
-import toast, { Toaster } from 'react-hot-toast';
+import toast from 'react-hot-toast';
 
 const ChangePassword = () => {
   const { user, updateUser } = useAuth();
@@ -31,13 +31,13 @@ const ChangePassword = () => {
 
     setSubmitting(true);
     try {
-      await axios.put('/auth/change-password', {
+      const { data } = await axios.put('/auth/change-password', {
         currentPassword,
         newPassword
       });
 
       toast.success('Password updated successfully!');
-      if (updateUser) updateUser({ mustChangePassword: false });
+      if (updateUser) updateUser({ mustChangePassword: false, token: data.token });
 
       setTimeout(() => {
         if (isFirstLogin) {
@@ -59,7 +59,6 @@ const ChangePassword = () => {
 
   return (
     <div className="min-h-screen bg-[#09090b] flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 font-sans selection:bg-primary-500/20 selection:text-primary-300 relative overflow-hidden">
-      <Toaster position="top-right" />
       {/* Decorative Glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-primary-500/5 blur-[120px] rounded-full pointer-events-none"></div>
 

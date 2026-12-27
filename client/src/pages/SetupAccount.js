@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import axios from '../api/axios';
 import { Loader2, ShieldCheck, Key, AlertCircle } from 'lucide-react';
@@ -40,11 +41,11 @@ const SetupAccount = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (password.length < 8) {
-      alert("Password must be at least 8 characters long.");
+      toast.error("Password must be at least 8 characters long.");
       return;
     }
     if (password !== confirmPassword) {
-      alert("Passwords do not match.");
+      toast.error("Passwords do not match.");
       return;
     }
 
@@ -56,10 +57,10 @@ const SetupAccount = () => {
         password
       });
 
-      alert("Account activated successfully! Please log in with your new password.");
+      toast.success("Account activated successfully! Please log in with your new password.");
       navigate('/login');
     } catch (err) {
-      alert(err.response?.data?.error || "Failed to complete account setup.");
+      toast.error(err.response?.data?.error || "Failed to complete account setup.");
     } finally {
       setSubmitting(false);
     }

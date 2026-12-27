@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import toast from 'react-hot-toast';
 import FocusTrap from 'focus-trap-react';
 import { X, Loader2, Zap, CheckCircle } from 'lucide-react';
 import axios from '../../api/axios';
@@ -97,9 +98,9 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
       if (userApp) setStudentApplication(userApp);
       
       if (onApplySuccess) onApplySuccess(job._id);
-      alert("Applied successfully!");
+      toast.success("Applied successfully!");
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to apply");
+      toast.error(error.response?.data?.error || "Failed to apply");
     } finally {
       setApplying(false);
     }
@@ -123,7 +124,7 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
       if (onApplySuccess) onApplySuccess(job._id);
       onClose(); // close details drawer since job is now applied and filtered out
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to submit application");
+      toast.error(error.response?.data?.error || "Failed to submit application");
     } finally {
       setApplying(false);
     }
@@ -136,7 +137,7 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
       setAiResult(data);
       setShowAiResult(true);
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to perform AI Review");
+      toast.error(error.response?.data?.error || "Failed to perform AI Review");
     } finally {
       setAiReviewing(false);
     }
@@ -148,7 +149,7 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
       const { data } = await axios.put(`/applications/${appId}`, { stage: newStage, notes });
       setApplications(applications.map(a => a._id === appId ? { ...a, stage: data.stage, notes: data.notes } : a));
     } catch (e) {
-      alert("Failed to update candidate stage");
+      toast.error("Failed to update candidate stage");
     }
   };
 
@@ -159,9 +160,9 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
       setApplications(applications.map(a => a._id === appId ? data : a));
       setSelectedAppForRound(null);
       setNewRound({ roundType: 'Technical', scheduledAt: '', notes: '' });
-      alert("Round scheduled!");
+      toast.success("Round scheduled!");
     } catch (e) {
-      alert("Failed to schedule interview round");
+      toast.error("Failed to schedule interview round");
     }
   };
 
@@ -171,7 +172,7 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
       const { data } = await axios.put(`/applications/${appId}/rounds/${roundId}`, { status, feedback });
       setApplications(applications.map(a => a._id === appId ? data : a));
     } catch (e) {
-      alert("Failed to update round status");
+      toast.error("Failed to update round status");
     }
   };
 
@@ -180,9 +181,9 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
     try {
       const { data } = await axios.put(`/applications/${appId}/offer-verify`, { status, reviewNotes });
       setApplications(applications.map(a => a._id === appId ? data : a));
-      alert(`Offer status updated to: ${status.toUpperCase()}`);
+      toast.success(`Offer status updated to: ${status.toUpperCase()}`);
     } catch (e) {
-      alert(e.response?.data?.error || "Action failed");
+      toast.error(e.response?.data?.error || "Action failed");
     }
   };
 
@@ -201,9 +202,9 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
       setStudentApplication(data);
       setOfferFile(null);
       setCtcInput('');
-      alert('Offer letter uploaded successfully! Coordinators have been notified for review.');
+      toast.success('Offer letter uploaded successfully! Coordinators have been notified for review.');
     } catch (err) {
-      alert(err.response?.data?.error || 'Upload failed');
+      toast.error(err.response?.data?.error || 'Upload failed');
     } finally {
       setUploadingOffer(false);
     }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import axios from '../../api/axios';
 import { Upload, Plus, Download, X, Loader2, Check, MoreVertical, Mail, UserX, UserCheck, FileText, GraduationCap, Copy, AlertTriangle } from 'lucide-react';
 import Pagination from '../shared/Pagination';
@@ -160,7 +161,7 @@ const Batches = () => {
       })
       .catch(error => {
         console.error("Error downloading roster:", error);
-        alert("Failed to download roster.");
+        toast.error("Failed to download roster.");
       });
   };
 
@@ -191,7 +192,7 @@ const Batches = () => {
   const handleAddStudent = async (e) => {
     e.preventDefault();
     if (!newStudent.name || !newStudent.email) {
-      alert("Name and Email are required.");
+      toast.error("Name and Email are required.");
       return;
     }
     setSubmittingStudent(true);
@@ -217,7 +218,7 @@ const Batches = () => {
       fetchStudents();
       fetchBatches();
     } catch (error) {
-      alert(error.response?.data?.error || 'Failed to add student. Ensure email is unique and valid.');
+      toast.error(error.response?.data?.error || 'Failed to add student. Ensure email is unique and valid.');
     } finally {
       setSubmittingStudent(false);
     }
@@ -490,7 +491,7 @@ const Batches = () => {
                                             setStudents(students.map(s => s._id === student._id ? { ...s, inviteSentAt: data.inviteSentAt } : s));
                                             setRowInvite({ email: student.email, link: data.inviteLink, emailed: data.emailed });
                                           } catch(e) {
-                                            alert(e.response?.data?.error || 'Failed to create invite.');
+                                            toast.error(e.response?.data?.error || 'Failed to create invite.');
                                           } finally {
                                             setActiveDropdown(null);
                                           }
@@ -508,7 +509,7 @@ const Batches = () => {
                                           await axios.put(`/batches/students/${student._id}/status`);
                                           setStudents(students.map(s => s._id === student._id ? { ...s, isActive: s.isActive === false ? true : false } : s));
                                         } catch(e) {
-                                          alert('Failed to update status.');
+                                          toast.error('Failed to update status.');
                                         } finally {
                                           setActiveDropdown(null);
                                         }

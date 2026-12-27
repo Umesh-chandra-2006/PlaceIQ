@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import toast from 'react-hot-toast';
 import axios from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { Upload, CheckCircle, Zap, Loader2, Edit, Save, X } from 'lucide-react';
@@ -73,7 +74,7 @@ const Profile = () => {
     e.preventDefault();
     const cleanPhone = formData.phone.replace(/[\s-()+]/g, "");
     if (cleanPhone && !/^\d{10}$/.test(cleanPhone)) {
-      alert("Phone number must be exactly 10 digits.");
+      toast.error("Phone number must be exactly 10 digits.");
       return;
     }
     setSavingProfile(true);
@@ -92,9 +93,9 @@ const Profile = () => {
       if (updateUser) {
         updateUser({ name: data.name });
       }
-      alert('Profile updated successfully!');
+      toast.success('Profile updated successfully!');
     } catch (error) {
-      alert(error.response?.data?.error || 'Failed to update profile.');
+      toast.error(error.response?.data?.error || 'Failed to update profile.');
     } finally {
       setSavingProfile(false);
     }
@@ -124,7 +125,7 @@ const Profile = () => {
       }, 1500);
     } catch (error) {
       console.error(error);
-      alert('Failed to upload resume.');
+      toast.error('Failed to upload resume.');
       setUploading(false);
     }
   };

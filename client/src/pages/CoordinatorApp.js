@@ -6,6 +6,9 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import Sidebar from '../components/shared/Sidebar';
 import OnboardingTour from '../components/shared/OnboardingTour';
+import LockedFeature from '../components/shared/LockedFeature';
+import { useAuth } from '../context/AuthContext';
+import { hasFeature } from '../utils/licence';
 
 // Lazy loaded components
 const Dashboard = lazy(() => import('../components/coordinator/Dashboard'));
@@ -18,6 +21,7 @@ const Profile = lazy(() => import('../components/coordinator/Profile'));
 const CompaniesManager = lazy(() => import('../components/coordinator/CompaniesManager'));
 
 const CoordinatorApp = () => {
+  const { user } = useAuth();
   return (
     <div className="flex min-h-screen bg-zinc-955 text-zinc-100 selection:bg-primary-500/30 selection:text-primary-100 font-sans">
       <Sidebar />
@@ -35,7 +39,14 @@ const CoordinatorApp = () => {
             <Route path="/students" element={<Batches />} />
             <Route path="/companies" element={<CompaniesManager />} />
             <Route path="/announcements" element={<AnnouncementsManager />} />
-            <Route path="/analytics" element={<AnalyticsDashboard />} />
+            <Route path="/analytics" element={
+              hasFeature(user, 'analytics') ? <AnalyticsDashboard /> : (
+                <LockedFeature
+                  title="Analytics & Reports"
+                  description="Placement analytics and ready-to-submit NAAC 5.2.1 and NIRF reports, built from your verified student records."
+                />
+              )
+            } />
             <Route path="/profile" element={<Profile />} />
             <Route path="*" element={<Navigate to="/coordinator" replace />} />
           </Routes>

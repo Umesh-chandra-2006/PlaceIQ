@@ -16,11 +16,12 @@ const canAccess = (user, ownerId, collegeId) => {
     Boolean(user.collegeId) && String(user.collegeId) === String(collegeId);
 };
 
-const sendFile = async (res, ref, filename) => {
+const sendFile = async (res, ref) => {
   try {
     const stream = await openFile(ref);
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
+    // No Content-Disposition: download managers such as IDM intercept PDF
+    // responses that have one, and the app then receives nothing.
     res.setHeader("Cache-Control", "private, no-store");
     stream.on("error", (err) => {
       console.error("File stream error:", err.message);
@@ -42,7 +43,7 @@ const handle = (load) => async (req, res) => {
     if (!file || !file.ref || !canAccess(req.user, file.ownerId, file.collegeId)) {
       return res.status(404).json({ error: "File not found" });
     }
-    await sendFile(res, file.ref, file.filename);
+    await sendFile(res, file.ref);
   } catch (err) {
     console.error("File route error:", err);
     res.status(500).json({ error: "Server error" });
@@ -52,7 +53,7 @@ const handle = (load) => async (req, res) => {
 // GET /api/files/resume/:id  (student user id)
 router.get("/resume/:id", protect, handle(async (id) => {
   const student = await User.findOne({ _id: id, role: "student" }).select("resumeUrl collegeId");
-  return student && { ref: student.resumeUrl, ownerId: student._id, collegeId: student.collegeId, filename: "resume.pdf" };
+  return student && { ref: student.resumeUrl, ownerId: student._id, collegeId: student.collegeId };
 }));
 
 // GET /api/files/offer/:id  (application id)
@@ -60,7 +61,7 @@ router.get("/offer/:id", protect, handle(async (id) => {
   const app = await Application.findById(id).select("offerDetails studentId collegeId");
   return app && {
     ref: app.offerDetails && app.offerDetails.offerLetterUrl,
-    ownerId: app.studentId, collegeId: app.collegeId, filename: "offer-letter.pdf"
+    ownerId: app.studentId, collegeId: app.collegeId
   };
 }));
 

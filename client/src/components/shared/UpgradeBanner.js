@@ -1,46 +1,43 @@
-import React, { useState } from 'react';
-import { Zap, Loader2 } from 'lucide-react';
-import axios from '../../api/axios';
-import { useAuth } from '../../context/AuthContext';
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { formatDate } from '../../utils/licence';
 
-const UpgradeBanner = () => {
-  const { updateUser } = useAuth();
-  const [upgrading, setUpgrading] = useState(false);
+const RENEWAL_NOTICE_DAYS = 30;
 
-  const handleUpgrade = async () => {
-    setUpgrading(true);
-    try {
-      const { data } = await axios.post('/admin/upgrade-simulation');
-      updateUser({ subRole: data.userSubRole });
-      alert("College upgraded to Pro plan successfully! (Simulation)");
-      window.location.reload(); // Reload to refresh all layouts and sidebars
-    } catch (error) {
-      console.error(error);
-      alert(error.response?.data?.error || "Failed to upgrade tier.");
-    } finally {
-      setUpgrading(false);
-    }
-  };
+/** Plan notice for college admins. Renders nothing while the licence is healthy. */
+const UpgradeBanner = ({ licence }) => {
+  if (!licence) return null;
+
+  let title;
+  let text;
+  if (licence.status === 'free') {
+    title = 'You are on the free plan';
+    text = 'The paid plan adds NAAC and NIRF reports, analytics, WhatsApp alerts and unlimited active jobs.';
+  } else if (licence.status === 'expired') {
+    title = 'Your licence has expired';
+    text = 'Your data is safe. Reports, analytics and WhatsApp alerts are paused until you renew.';
+  } else if (licence.status === 'grace') {
+    title = `Your licence expired on ${formatDate(licence.expiresAt)}`;
+    text = `Everything keeps working until ${formatDate(licence.graceEndsAt)}. Renew before then to avoid interruption.`;
+  } else if (licence.daysLeft !== null && licence.daysLeft <= RENEWAL_NOTICE_DAYS) {
+    title = `Your licence expires on ${formatDate(licence.expiresAt)}`;
+    text = 'Request a renewal quote now so nothing is interrupted.';
+  } else {
+    return null;
+  }
 
   return (
-    <div className="bg-primary-600 rounded-lg p-4 mb-6 text-white flex items-center justify-between shadow-md">
-      <div className="flex items-center gap-3">
-        <div className="bg-white/20 p-2 rounded-full">
-          <Zap size={20} className="text-yellow-300" />
-        </div>
-        <div>
-          <h3 className="font-bold">Unlock Pro Features</h3>
-          <p className="text-sm text-primary-100">Get unlimited job listings, WhatsApp broadcasts, and advanced analytics.</p>
-        </div>
+    <div className="border border-primary-500/30 bg-primary-500/5 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <h3 className="font-semibold text-zinc-100 text-sm">{title}</h3>
+        <p className="text-sm text-zinc-400 mt-0.5">{text}</p>
       </div>
-      <button 
-        onClick={handleUpgrade}
-        disabled={upgrading}
-        className="bg-white text-primary-600 px-4 py-2 rounded-md font-semibold text-sm hover:bg-primary-50 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+      <Link
+        to="/admin/billing"
+        className="flex-shrink-0 bg-primary-500 hover:bg-primary-400 text-zinc-950 px-4 py-2 rounded font-semibold text-sm text-center transition-colors"
       >
-        {upgrading ? <Loader2 className="animate-spin" size={14} /> : <Zap size={14} />}
-        Upgrade Now
-      </button>
+        {licence.status === 'free' ? 'Request a quote' : 'Renew licence'}
+      </Link>
     </div>
   );
 };

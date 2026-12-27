@@ -17,24 +17,22 @@ export const AuthProvider = ({ children }) => {
     };
     window.addEventListener('auth:logout', handleForcedLogout);
 
-    const storedUser = localStorage.getItem('user');
+    const storedUser = JSON.parse(localStorage.getItem('user') || 'null');
     if (storedUser) {
-      setUser(JSON.parse(storedUser));
+      setUser(storedUser);
+      // The plan can change while someone stays signed in, so refresh it.
+      axios.get('/auth/me').then(({ data }) => {
+        updateUser({ name: data.name, licence: data.licence, isOnboarded: data.isOnboarded, mustChangePassword: data.mustChangePassword });
+      }).catch(() => {}); // 401s are handled by the axios interceptor
     }
     setLoading(false);
 
     return () => window.removeEventListener('auth:logout', handleForcedLogout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const login = async (email, password) => {
     const { data } = await axios.post('/auth/login', { email, password });
-    setUser(data);
-    localStorage.setItem('user', JSON.stringify(data));
-    return data;
-  };
-
-  const register = async (userData) => {
-    const { data } = await axios.post('/auth/register', userData);
     setUser(data);
     localStorage.setItem('user', JSON.stringify(data));
     return data;
@@ -55,7 +53,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

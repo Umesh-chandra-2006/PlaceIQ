@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import axios from '../../api/axios';
 import { Upload, ChevronRight, CheckCircle, Loader2, Plus, X } from 'lucide-react';
 
@@ -89,7 +90,7 @@ const Onboarding = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!file) return alert("Please upload your resume PDF.");
+    if (!file) return toast.error("Please upload your resume PDF.");
 
     setLoading(true);
     setUploadProgress(0);
@@ -118,7 +119,7 @@ const Onboarding = () => {
       }, 1500);
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to complete onboarding.");
+      toast.error(error.response?.data?.error || "Failed to complete onboarding.");
       setLoading(false);
     }
   };

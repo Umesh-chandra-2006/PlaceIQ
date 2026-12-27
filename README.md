@@ -100,12 +100,11 @@ PORT=5001
 NODE_ENV=development
 MONGODB_URI=your_mongodb_connection_string
 JWT_SECRET=your_strong_random_secret_min_32_chars
-JWT_EXPIRES_IN=7d
 CLIENT_URL=http://localhost:3000
 
 # Seed Script Credentials
-SEED_ADMIN_EMAIL=admin@gmail.com
-SEED_ADMIN_PASSWORD=password123
+SEED_ADMIN_EMAIL=you@yourdomain.com
+SEED_ADMIN_PASSWORD=choose_your_own
 
 # Cloudinary (required for file uploads)
 CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -138,7 +137,8 @@ REACT_APP_API_URL=http://localhost:5001/api
 # Install all dependencies (root, client, server)
 npm run install-all
 
-# Reset database & seed the Super Admin
+# Create the first Super Admin from SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD.
+# Existing data is never touched.
 npm run seed
 ```
 
@@ -149,9 +149,8 @@ npm run dev
 - **Frontend:** `http://localhost:3000`
 - **Backend API:** `http://localhost:5001`
 
-### Seeded Super Admin Credentials
-- **Email:** `admin@gmail.com`
-- **Password:** `password123`
+### First login
+Sign in with the `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` you chose. To wipe a **development** database first, run `npm run seed -- --reset` in `server/`; it asks you to type the database name and refuses to run in production.
 
 *(All subsequent accounts must be provisioned through the platform's hierarchical flow)*
 

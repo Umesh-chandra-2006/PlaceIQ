@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import axios from '../../api/axios';
 import { 
   Building, Plus, Edit2, Search, Calendar, Phone, Mail, User, 
@@ -86,7 +87,7 @@ const CompaniesManager = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!name.trim() || !contactPerson.trim() || !contactEmail.trim() || !contactPhone.trim() || !industry.trim()) {
-      alert("Please fill out all required fields: Company Name, Contact Name, Email, Phone, and Industry.");
+      toast.error("Please fill out all required fields: Company Name, Contact Name, Email, Phone, and Industry.");
       return;
     }
     setSubmitting(true);
@@ -111,16 +112,16 @@ const CompaniesManager = () => {
         // Update existing company
         const { data } = await axios.put(`/companies/${editingCompany._id}`, payload);
         setCompanies(companies.map(c => c._id === editingCompany._id ? data : c));
-        alert("Company updated successfully!");
+        toast.success("Company updated successfully!");
       } else {
         // Create new company
         const { data } = await axios.post('/companies', payload);
         setCompanies([data, ...companies]);
-        alert("Company registered successfully!");
+        toast.success("Company registered successfully!");
       }
       setIsFormOpen(false);
     } catch (error) {
-      alert(error.response?.data?.error || "Operation failed");
+      toast.error(error.response?.data?.error || "Operation failed");
     } finally {
       setSubmitting(false);
     }

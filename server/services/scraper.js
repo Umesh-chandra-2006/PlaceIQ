@@ -9,7 +9,10 @@ async function scrapeUnstop(url) {
     const scraperUrl = process.env.SCRAPER_SERVICE_URL || "http://127.0.0.1:8000";
 
     // Call the Python FastAPI microservice (up to 120s for Playwright + LLM)
-    const { data } = await axios.post(`${scraperUrl}/scrape`, { url }, { timeout: 120000 });
+    const { data } = await axios.post(`${scraperUrl}/scrape`, { url }, {
+      timeout: 120000,
+      headers: process.env.SCRAPER_API_KEY ? { "X-Api-Key": process.env.SCRAPER_API_KEY } : {}
+    });
 
     // Normalise "N/A" sentinel → null for date/numeric fields the DB expects
     const normaliseNA = (v) => (v === "N/A" || v === "" || v === undefined ? null : v);

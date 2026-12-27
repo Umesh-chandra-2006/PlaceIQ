@@ -109,6 +109,8 @@ describe("Pilot-readiness fixes", () => {
         expect(ok.statusCode).toBe(200);
         expect(ok.body.toString()).toBe(PDF.toString());
         expect(ok.headers["cache-control"]).toContain("no-store");
+        // Download managers swallow PDF responses that have this header.
+        expect(ok.headers["content-disposition"]).toBeUndefined();
       }
       expect((await request(app).get(url)).statusCode).toBe(401);
       expect((await request(app).get(url).set(auth(other))).statusCode).toBe(404);
