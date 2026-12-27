@@ -3,6 +3,7 @@
  */
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+const College = require("../models/College");
 
 const protect = async (req, res, next) => {
   let token;
@@ -17,6 +18,13 @@ const protect = async (req, res, next) => {
       }
       if (req.user.isActive === false) {
         return res.status(401).json({ error: "Your account has been deactivated. Please contact your administrator." });
+      }
+      if (req.user.passwordChangedAt && decoded.iat < Math.floor(req.user.passwordChangedAt.getTime() / 1000)) {
+        return res.status(401).json({ error: "Your password was changed. Please log in again." });
+      }
+      req.college = req.user.collegeId ? await College.findById(req.user.collegeId).lean() : null;
+      if (req.college && (req.college.isDeleted === true || req.college.isActive === false)) {
+        return res.status(401).json({ error: "Your institution account has been deactivated. Please contact support." });
       }
       return next();
     } catch (error) {

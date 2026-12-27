@@ -1,8 +1,14 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import axios from '../api/axios';
 import { useAuth } from '../context/AuthContext';
-import { Loader2, Shield, Sparkles } from 'lucide-react';
+import { Loader2, Shield } from 'lucide-react';
+import LicenceBadge from '../components/shared/LicenceBadge';
+import PlanBilling from '../components/admin/PlanBilling';
+import CollegeBilling from '../components/admin/CollegeBilling';
+import QuoteRequests from '../components/admin/QuoteRequests';
+import { formatDate } from '../utils/licence';
 import UpgradeBanner from '../components/shared/UpgradeBanner';
 import AdminLayout from '../components/admin/AdminLayout';
 import CollegesTable from '../components/admin/CollegesTable';
@@ -23,6 +29,7 @@ const AdminApp = () => {
     name: '', 
     emailDomain: '', 
     licenceStatus: 'free',
+    licenceExpiresAt: '',
     adminName: '',
     adminEmail: '',
     aiReviewQuota: 3
@@ -62,7 +69,6 @@ const AdminApp = () => {
   }, [activeDropdown]);
 
   const [college, setCollege] = useState(null);
-  const [upgradingCollege, setUpgradingCollege] = useState(false);
 
   useEffect(() => {
     if (user.role === 'admin') {
@@ -83,19 +89,6 @@ const AdminApp = () => {
       setCollege(data);
     } catch (error) {
       console.error("Error fetching college details", error);
-    }
-  };
-
-  const handleUpgradeCollege = async () => {
-    setUpgradingCollege(true);
-    try {
-      const { data } = await axios.post('/admin/upgrade-simulation');
-      alert(data.message);
-      window.location.reload();
-    } catch (err) {
-      alert(err.response?.data?.error || 'Failed to simulate upgrade.');
-    } finally {
-      setUpgradingCollege(false);
     }
   };
 
@@ -149,9 +142,9 @@ const AdminApp = () => {
     try {
       await axios.put('/admin/college-settings', updatedConfig);
       setConfig(updatedConfig);
-      alert("Settings saved successfully.");
+      toast.success("Settings saved successfully.");
     } catch (error) {
-      alert("Failed to save settings.");
+      toast.error("Failed to save settings.");
     } finally {
       setSaving(false);
     }
@@ -160,19 +153,24 @@ const AdminApp = () => {
   const handleCreateCollege = async (e) => {
     e.preventDefault();
     if (!newCollege.name || !newCollege.emailDomain || !newCollege.adminName || !newCollege.adminEmail) {
-      return alert("Please fill out all fields.");
+      return toast.error("Please fill out all fields.");
     }
     
     setSubmittingCollege(true);
     setGeneratedLink('');
     try {
-      const { data } = await axios.post('/admin/colleges', newCollege);
-      alert("College and admin registered successfully!");
+      const { data } = await axios.post('/admin/colleges', {
+        ...newCollege,
+        licenceExpiresAt: newCollege.licenceStatus === 'paid' && newCollege.licenceExpiresAt
+          ? new Date(`${newCollege.licenceExpiresAt}T23:59:59`).toISOString()
+          : ''
+      });
+      toast.success("College and admin registered successfully!");
       setGeneratedLink(data.setupLink);
-      setNewCollege({ name: '', emailDomain: '', licenceStatus: 'free', adminName: '', adminEmail: '', aiReviewQuota: 3 });
+      setNewCollege({ name: '', emailDomain: '', licenceStatus: 'free', licenceExpiresAt: '', adminName: '', adminEmail: '', aiReviewQuota: 3 });
       fetchColleges();
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to register college.");
+      toast.error(error.response?.data?.error || "Failed to register college.");
     } finally {
       setSubmittingCollege(false);
     }
@@ -181,18 +179,18 @@ const AdminApp = () => {
   const handleCreateCoordinator = async (e) => {
     e.preventDefault();
     if (!newCoordinator.name || !newCoordinator.email) {
-      return alert("Please fill out both Name and Email.");
+      return toast.error("Please fill out both Name and Email.");
     }
     setSubmittingCoordinator(true);
     setGeneratedCoordLink('');
     try {
       const { data } = await axios.post('/admin/coordinators', newCoordinator);
-      alert("Coordinator registered successfully!");
+      toast.success("Coordinator registered successfully!");
       setGeneratedCoordLink(data.setupLink);
       setNewCoordinator({ name: '', email: '' });
       fetchCoordinators();
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to register coordinator.");
+      toast.error(error.response?.data?.error || "Failed to register coordinator.");
     } finally {
       setSubmittingCoordinator(false);
     }
@@ -203,21 +201,11 @@ const AdminApp = () => {
       try {
         const { data } = await axios.post(`/admin/coordinators/${id}/regenerate-setup`);
         setGeneratedCoordLink(data.setupLink);
-        alert("Fresh setup link generated successfully! You can copy it from the generated link box.");
+        toast.success("Fresh setup link generated successfully! You can copy it from the generated link box.");
         fetchCoordinators();
       } catch (e) {
-        alert(e.response?.data?.error || "Failed to regenerate coordinator setup link.");
+        toast.error(e.response?.data?.error || "Failed to regenerate coordinator setup link.");
       }
-    }
-  };
-
-  const handleUpdateLicence = async (id, status) => {
-    try {
-      await axios.put(`/admin/colleges/${id}/upgrade`, { licenceStatus: status });
-      alert(`Licence status updated to ${status}`);
-      fetchColleges();
-    } catch (error) {
-      alert("Failed to update licence status.");
     }
   };
 
@@ -225,10 +213,10 @@ const AdminApp = () => {
     if (window.confirm(`Are you sure you want to delete ${name}? This will suspend all its users and cannot be undone.`)) {
       try {
         await axios.delete(`/admin/colleges/${id}`);
-        alert("College deleted successfully.");
+        toast.success("College deleted successfully.");
         fetchColleges();
       } catch (error) {
-        alert(error.response?.data?.error || "Failed to delete college.");
+        toast.error(error.response?.data?.error || "Failed to delete college.");
       }
     }
   };
@@ -247,6 +235,8 @@ const AdminApp = () => {
           <p className="text-zinc-400 text-sm mt-1">Manage registered colleges and licenses across the platform.</p>
         </div>
 
+        <QuoteRequests />
+
         {/* Quick Metrics */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="border border-zinc-800 bg-zinc-900/20 p-5 rounded flex flex-col justify-between h-24">
@@ -254,12 +244,12 @@ const AdminApp = () => {
             <span className="text-4xl font-bold font-mono">{colleges.length}</span>
           </div>
           <div className="border border-zinc-800 bg-zinc-900/20 p-5 rounded flex flex-col justify-between h-24">
-            <span className="text-xs font-mono text-zinc-550 uppercase tracking-widest text-emerald-500">Pro License (Paid)</span>
-            <span className="text-4xl font-bold font-mono text-emerald-500">{colleges.filter(c => c.licenceStatus === 'paid').length}</span>
+            <span className="text-xs font-mono text-zinc-550 uppercase tracking-widest text-emerald-500">Paid</span>
+            <span className="text-4xl font-bold font-mono text-emerald-500">{colleges.filter(c => c.licence?.isPaid).length}</span>
           </div>
           <div className="border border-zinc-800 bg-zinc-900/20 p-5 rounded flex flex-col justify-between h-24">
-            <span className="text-xs font-mono text-zinc-550 uppercase tracking-widest text-amber-500">Free License</span>
-            <span className="text-4xl font-bold font-mono text-amber-500">{colleges.filter(c => c.licenceStatus === 'free').length}</span>
+            <span className="text-xs font-mono text-zinc-550 uppercase tracking-widest text-amber-500">Free or Expired</span>
+            <span className="text-4xl font-bold font-mono text-amber-500">{colleges.filter(c => !c.licence?.isPaid).length}</span>
           </div>
         </div>
 
@@ -272,7 +262,6 @@ const AdminApp = () => {
             copyToClipboard={copyToClipboard}
             copiedText={copiedText}
             fetchColleges={fetchColleges}
-            handleUpdateLicence={handleUpdateLicence}
             handleDeleteCollege={handleDeleteCollege}
             setGeneratedLink={setGeneratedLink}
           />
@@ -291,10 +280,9 @@ const AdminApp = () => {
   };
 
   const renderAdminDashboard = () => {
-    const isPaid = college?.licenceStatus === 'paid';
     return (
       <div className="space-y-6 animate-fadeIn font-sans text-zinc-100">
-        {!isPaid && <UpgradeBanner />}
+        <UpgradeBanner licence={college?.licence} />
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-100 font-sans">Institution Dashboard</h1>
           <p className="text-zinc-400 text-sm mt-1">Overview of coordinator management and placement statistics.</p>
@@ -334,9 +322,11 @@ const AdminApp = () => {
               </div>
               <div className="flex justify-between">
                 <span className="text-zinc-550">Licence Status:</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  Active
-                </span>
+                <LicenceBadge licence={college?.licence} />
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-550">Valid Until:</span>
+                <span className="text-zinc-300">{formatDate(college?.licence?.expiresAt)}</span>
               </div>
             </div>
           </div>
@@ -363,7 +353,6 @@ const AdminApp = () => {
   };
 
   const renderProfile = () => {
-    const isPaid = college?.licenceStatus === 'paid';
     const isSuperAdmin = user?.role === 'superadmin';
     return (
       <div className="space-y-6 text-zinc-100 max-w-xl animate-fadeIn font-sans">
@@ -401,31 +390,11 @@ const AdminApp = () => {
             {!isSuperAdmin && (
               <div className="flex justify-between py-1">
                 <span className="text-zinc-550 uppercase">Access Tier:</span>
-                <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold tracking-widest ${
-                  isPaid ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-zinc-800 text-zinc-400'
-                }`}>
-                  {isPaid ? 'Paid Pro' : 'Free Trial'}
-                </span>
+                <LicenceBadge licence={college?.licence} />
               </div>
             )}
           </div>
 
-          {!isSuperAdmin && !isPaid && (
-            <div className="mt-6 pt-4 border-t border-zinc-800 space-y-3">
-              <div className="bg-primary-500/5 border border-primary-500/10 p-3 rounded text-xs text-primary-400/80 leading-relaxed flex items-start gap-2">
-                <Sparkles size={16} className="text-primary-500 mt-0.5 flex-shrink-0" />
-                <span>Simulate upgrading to the Paid tier to unlock unlimited Job postings, ScrapeGraphAI-powered scraping, and Recharts visual analytics.</span>
-              </div>
-              <button
-                onClick={handleUpgradeCollege}
-                disabled={upgradingCollege}
-                className="w-full bg-primary-500 hover:bg-primary-400 text-zinc-950 font-semibold py-2 rounded text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                {upgradingCollege && <Loader2 className="animate-spin" size={12} />}
-                Upgrade College Plan (Simulation)
-              </button>
-            </div>
-          )}
         </div>
       </div>
     );
@@ -445,11 +414,13 @@ const AdminApp = () => {
         {user.role === 'superadmin' ? (
           <>
             <Route path="/" element={renderSuperAdmin()} />
+            <Route path="/colleges/:id/billing" element={<CollegeBilling onChanged={fetchColleges} />} />
             <Route path="/profile" element={renderProfile()} />
           </>
         ) : (
           <>
             <Route path="/" element={renderAdminDashboard()} />
+            <Route path="/billing" element={<PlanBilling />} />
             <Route path="/settings" element={
               <CollegeSettings 
                 config={config}

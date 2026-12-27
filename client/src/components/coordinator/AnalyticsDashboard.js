@@ -13,6 +13,7 @@ import TopCompaniesList from './analytics/TopCompaniesList';
 import PlacementTrendChart from './analytics/PlacementTrendChart';
 import ApplicationsPerStudentChart from './analytics/ApplicationsPerStudentChart';
 import InsightBanner from './analytics/InsightBanner';
+import AccreditationReports from './analytics/AccreditationReports';
 
 import {
   getSummary,
@@ -306,6 +307,10 @@ const AnalyticsDashboard = () => {
 
         </div>
       )}
+
+      <ErrorBoundary>
+        <AccreditationReports />
+      </ErrorBoundary>
 
     </div>
   );

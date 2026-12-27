@@ -11,6 +11,7 @@ const Batch = require("../models/Batch");
 const { protect } = require("../middleware/auth");
 const { requireRole } = require("../middleware/requireRole");
 const cacheMiddleware = require("../middleware/cache");
+const { requireFeature } = require("../services/licence");
 
 // Helper to construct query filters dynamically based on query parameters
 const getFilterMatches = async (req) => {
@@ -107,6 +108,9 @@ router.get("/overview", protect, requireRole("coordinator", "admin"), cacheMiddl
     res.status(500).json({ error: error.message });
   }
 });
+
+// Everything below the overview is part of the paid plan.
+router.use(protect, requireRole("coordinator", "admin"), requireFeature("analytics"));
 
 // @route   GET /api/analytics/summary
 // @desc    Tier 1 summary stats cards

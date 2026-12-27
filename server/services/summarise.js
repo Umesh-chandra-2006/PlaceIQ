@@ -6,7 +6,7 @@
 async function summariseJD(description) {
   if (!process.env.OPENROUTER_API_KEY) {
     return [
-      "AI summary unavailable — add ANTHROPIC_API_KEY to .env to enable",
+      "AI summary unavailable — add OPENROUTER_API_KEY to .env to enable",
       "",
       ""
     ];
@@ -39,7 +39,7 @@ ${description}`
   } catch (error) {
     console.error("AI Summarization Error:", error);
     return [
-      "AI summary unavailable — add ANTHROPIC_API_KEY to .env to enable",
+      "AI summary unavailable — add OPENROUTER_API_KEY to .env to enable",
       "",
       ""
     ];

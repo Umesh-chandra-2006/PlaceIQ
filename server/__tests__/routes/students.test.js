@@ -74,19 +74,33 @@ describe("Student Resume Builder Routes", () => {
     expect(res.headers["x-latex-fallback"]).toBe("true");
   });
 
-  it("should save LaTeX source and update user profile resume details", async () => {
+  it("should keep LaTeX source but never publish the simulated preview as the résumé", async () => {
     const res = await request(app)
       .post("/api/students/resume/save")
       .send({ latexSource: "LaTeX Document Text Content\n% saved LaTeX source code" });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body.message).toContain("successfully");
-    expect(res.body.resumeUrl).toBe("http://mockurl.com/resume.pdf");
+    // No TeX compiler in the test environment, so this takes the fallback path.
+    expect(res.statusCode).toBe(422);
+    expect(res.body.code).toBe("LATEX_NOT_COMPILED");
 
     const updatedUser = await User.findById(mockUser._id);
     expect(updatedUser.latexResumeSource).toBe("LaTeX Document Text Content\n% saved LaTeX source code");
-    expect(updatedUser.resumeUrl).toBe("http://mockurl.com/resume.pdf");
-    expect(updatedUser.resumeText).toContain("LaTeX Document Text Content");
+    expect(updatedUser.resumeUrl).toBeUndefined();
+  });
+
+  it("should reject LaTeX that escapes forbidden commands", async () => {
+    const res = await request(app)
+      .post("/api/students/resume/compile")
+      .send({ latexSource: "^^5cinput{/etc/passwd}" });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("should reject a résumé payload that isn't a PDF", async () => {
+    const res = await request(app)
+      .post("/api/students/resume/data")
+      .send({ resumeData: { basics: { name: "X" } }, pdfBase64: Buffer.from("nope").toString("base64") });
+    expect(res.statusCode).toBe(400);
+    expect((await User.findById(mockUser._id)).resumeData).toBeNull();
   });
 
   it("should return default resume JSON data structure if empty", async () => {
@@ -96,7 +110,25 @@ describe("Student Resume Builder Routes", () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.resumeData).toBeDefined();
     expect(res.body.resumeData.basics.name).toBe("John Student");
-    expect(res.body.resumeData.education[0].institution).toBe("College Education");
+    // Defaults must never invent experience, projects, scores or skills.
+    expect(res.body.resumeData.work).toEqual([]);
+    expect(res.body.resumeData.projects).toEqual([]);
+    expect(res.body.resumeData.skills).toEqual([]);
+    expect(res.body.resumeData.basics.summary).toBe("");
+    expect(JSON.stringify(res.body.resumeData)).not.toContain("PlaceIQ Corp");
+
+    // The generated starter is not persisted until the student saves.
+    const stored = await User.findById(mockUser._id);
+    expect(stored.resumeData).toBeNull();
+  });
+
+  it("should not invent content in the default LaTeX template", async () => {
+    const res = await request(app).get("/api/students/resume/source");
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.latexSource).not.toContain("PlaceIQ Corp");
+    expect(res.body.latexSource).not.toContain("8.5");
+    expect(res.body.latexSource).not.toContain("9876543210");
   });
 
   it("should save structured JSON resumeData, extract text, and compile PDF", async () => {
@@ -117,7 +149,7 @@ describe("Student Resume Builder Routes", () => {
       .post("/api/students/resume/data")
       .send({
         resumeData: mockResumeData,
-        pdfBase64: Buffer.from("mock-pdf-bytes").toString("base64")
+        pdfBase64: Buffer.from("%PDF-1.4 mock-pdf-bytes").toString("base64")
       });
 
     expect(res.statusCode).toBe(200);

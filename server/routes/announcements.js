@@ -38,32 +38,43 @@ router.get("/", protect, async (req, res) => {
 // @route   POST /api/announcements
 router.post("/", protect, requireRole("coordinator"), async (req, res) => {
   try {
-    const { title, content, targetBatches, priority } = req.body;
+    const { title, content, priority } = req.body;
+
+    // Keep only batch IDs that belong to this college.
+    let targetBatches = [];
+    if (Array.isArray(req.body.targetBatches) && req.body.targetBatches.length > 0) {
+      const owned = await Batch.find({ _id: { $in: req.body.targetBatches }, collegeId: req.user.collegeId }).select("_id");
+      targetBatches = owned.map(b => b._id);
+      if (targetBatches.length === 0) {
+        return res.status(400).json({ error: "None of the selected batches belong to your college." });
+      }
+    }
 
     const announcement = await Announcement.create({
       collegeId: req.user.collegeId,
       author: req.user.id,
       title,
       content,
-      targetBatches: targetBatches || [],
+      targetBatches,
       priority: priority || "normal"
     });
 
     // Handle high priority email
     if (priority === "high") {
       let targetEmails = [];
+      const activeStudents = { collegeId: req.user.collegeId, role: "student", isActive: { $ne: false } };
       if (!targetBatches || targetBatches.length === 0) {
         // Global
-        const students = await User.find({ collegeId: req.user.collegeId, role: "student" }).select("email");
+        const students = await User.find(activeStudents).select("email");
         targetEmails = students.map(s => s.email);
       } else {
-        // Targeted
-        const batches = await Batch.find({ _id: { $in: targetBatches } });
+        // Targeted — batches must belong to the coordinator's own college
+        const batches = await Batch.find({ _id: { $in: targetBatches }, collegeId: req.user.collegeId });
         let studentIds = [];
         batches.forEach(b => {
           studentIds.push(...b.studentIds);
         });
-        const students = await User.find({ _id: { $in: studentIds } }).select("email");
+        const students = await User.find({ ...activeStudents, _id: { $in: studentIds } }).select("email");
         targetEmails = students.map(s => s.email);
       }
 

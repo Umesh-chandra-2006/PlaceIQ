@@ -28,7 +28,7 @@ const Register = () => {
           <div className="space-y-4 text-sm text-zinc-300">
             <h3 className="font-semibold text-white font-mono uppercase tracking-wider text-[11px]">How to access the platform:</h3>
             <ul className="space-y-3 pl-1 leading-relaxed text-xs list-disc list-inside">
-              <li><strong className="text-zinc-100">Students:</strong> Your placement coordinator will create your account and share your email and the default login password (`student123`).</li>
+              <li><strong className="text-zinc-100">Students:</strong> Your placement coordinator will create your account. You'll receive an activation link at your college email to set your own password.</li>
               <li><strong className="text-zinc-100">Coordinators:</strong> Your College Admin will provision your account and provide a unique setup link.</li>
               <li><strong className="text-zinc-100">College Admins:</strong> The Prime System Admin authorizes your institution and issues your setup link.</li>
             </ul>

@@ -4,6 +4,8 @@ const Job = require("../models/Job");
 const User = require("../models/User");
 const { scrapeUnstop } = require("../services/scraper");
 const { sendEmail } = require("../services/notify");
+const College = require("../models/College");
+const { getLicence } = require("../services/licence");
 
 const runAutoScrape = async () => {
   console.log("[CRON] Starting daily auto-scrape...");
@@ -15,6 +17,8 @@ const runAutoScrape = async () => {
 
     for (const source of activeSources) {
       try {
+        const college = await College.findById(source.collegeId).lean();
+        if (!getLicence(college).features.includes("jobScraping")) continue;
         console.log(`[CRON] Scraping: ${source.url}`);
         const result = await scrapeUnstop(source.url);
         
@@ -64,7 +68,7 @@ const runAutoScrape = async () => {
   } catch (error) {
     console.error("[CRON] Auto-scrape error:", error);
     try {
-      const adminEmail = process.env.ALERT_EMAIL || process.env.SEED_ADMIN_EMAIL || "admin@gmail.com";
+      const adminEmail = process.env.ALERT_EMAIL || process.env.SEED_ADMIN_EMAIL;
       if (adminEmail) {
         await sendEmail(adminEmail, "PlaceIQ: Auto-scrape FAILED", `The auto-scrape cron job encountered an error: ${error.message}\n\nStack Trace:\n${error.stack}`);
       }
@@ -76,7 +80,7 @@ const runAutoScrape = async () => {
 
 const setupAutoScrape = () => {
   // Run every day at 7:00 AM
-  cron.schedule("0 7 * * *", runAutoScrape);
+  cron.schedule("0 7 * * *", runAutoScrape, { timezone: "Asia/Kolkata" });
 };
 
 module.exports = setupAutoScrape;

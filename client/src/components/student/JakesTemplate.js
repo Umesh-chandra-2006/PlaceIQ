@@ -30,7 +30,7 @@ const convertToStandardJsonResume = (data) => {
       location: {
         address: "",
         postalCode: "",
-        city: data.personal?.location || "India",
+        city: data.personal?.location || "",
         countryCode: "IN",
         region: ""
       },
@@ -78,17 +78,17 @@ const convertToStandardJsonResume = (data) => {
     skills: [
       {
         name: "Languages",
-        level: "Expert",
+        level: "",
         keywords: data.skills?.languages ? data.skills.languages.split(",").map(s => s.trim()) : []
       },
       {
         name: "Frameworks",
-        level: "Intermediate",
+        level: "",
         keywords: data.skills?.frameworks ? data.skills.frameworks.split(",").map(s => s.trim()) : []
       },
       {
         name: "Tools",
-        level: "Intermediate",
+        level: "",
         keywords: data.skills?.tools ? data.skills.tools.split(",").map(s => s.trim()) : []
       }
     ]
@@ -187,17 +187,17 @@ const JakesTemplate = ({ data, styling = {} }) => {
     const trimmed = url.trim();
     const clean = trimmed.toLowerCase();
     if (
-      clean === 'https://github.com' || 
-      clean === 'https://github.com/' || 
-      clean === 'github.com' || 
+      clean === 'https://github.com' ||
+      clean === 'https://github.com/' ||
+      clean === 'github.com' ||
       clean === 'github.com/' ||
       clean.endsWith('github.com') ||
       clean.endsWith('github.com/')
     ) return '';
     if (
-      clean === 'https://linkedin.com/in' || 
-      clean === 'https://linkedin.com/in/' || 
-      clean === 'linkedin.com/in' || 
+      clean === 'https://linkedin.com/in' ||
+      clean === 'https://linkedin.com/in/' ||
+      clean === 'linkedin.com/in' ||
       clean === 'linkedin.com/in/' ||
       clean.endsWith('linkedin.com/in') ||
       clean.endsWith('linkedin.com/in/')

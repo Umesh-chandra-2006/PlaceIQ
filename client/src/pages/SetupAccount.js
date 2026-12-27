@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import axios from '../api/axios';
 import { Loader2, ShieldCheck, Key, AlertCircle } from 'lucide-react';
@@ -6,14 +7,14 @@ import { Loader2, ShieldCheck, Key, AlertCircle } from 'lucide-react';
 const SetupAccount = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  
+
   const email = searchParams.get('email');
   const token = searchParams.get('token');
 
   const [verifying, setVerifying] = useState(true);
   const [error, setError] = useState('');
   const [userData, setUserData] = useState(null);
-  
+
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -39,12 +40,12 @@ const SetupAccount = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (password.length < 6) {
-      alert("Password must be at least 6 characters long.");
+    if (password.length < 8) {
+      toast.error("Password must be at least 8 characters long.");
       return;
     }
     if (password !== confirmPassword) {
-      alert("Passwords do not match.");
+      toast.error("Passwords do not match.");
       return;
     }
 
@@ -56,10 +57,10 @@ const SetupAccount = () => {
         password
       });
 
-      alert("Account activated successfully! Please log in with your new password.");
+      toast.success("Account activated successfully! Please log in with your new password.");
       navigate('/login');
     } catch (err) {
-      alert(err.response?.data?.error || "Failed to complete account setup.");
+      toast.error(err.response?.data?.error || "Failed to complete account setup.");
     } finally {
       setSubmitting(false);
     }
@@ -85,7 +86,7 @@ const SetupAccount = () => {
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-white font-mono">Setup Failed</h2>
           <p className="text-sm text-red-400 mt-2 font-medium leading-relaxed">{error}</p>
-          <button 
+          <button
             onClick={() => navigate('/login')}
             className="mt-6 inline-flex items-center gap-1.5 px-4 py-2 border border-zinc-800 rounded text-sm bg-zinc-900 hover:bg-zinc-800 hover:text-white transition-colors text-zinc-300 font-semibold"
           >
@@ -124,7 +125,7 @@ const SetupAccount = () => {
                 id="new-password"
                 type="password"
                 required
-                placeholder="Minimum 6 characters"
+                placeholder="Minimum 8 characters"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-colors font-mono"

@@ -1,8 +1,52 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import axios from '../../api/axios';
-import { Upload, Plus, Download, X, Loader2, Check, MoreVertical, Mail, UserX, UserCheck, FileText } from 'lucide-react';
+import { Upload, Plus, Download, X, Loader2, Check, MoreVertical, Mail, UserX, UserCheck, FileText, GraduationCap, Copy, AlertTriangle } from 'lucide-react';
 import Pagination from '../shared/Pagination';
 import StudentDetailsDrawer from '../shared/StudentDetailsDrawer';
+import AcademicRecordModal from './AcademicRecordModal';
+
+const copyToClipboard = async (text) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    return false;
+  }
+};
+
+/** Shows an invite link the coordinator can copy and share manually. */
+const InviteNotice = ({ info, onDismiss }) => {
+  const [copied, setCopied] = useState(false);
+  if (!info) return null;
+  return (
+    <div className="bg-primary-500/10 border border-primary-500/30 p-3 rounded text-xs text-primary-300 leading-relaxed space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <span className="flex items-start gap-1.5">
+          <Check size={14} className="text-primary-500 mt-0.5 flex-shrink-0" />
+          <span>
+            {info.emailed
+              ? <>Invite emailed to <span className="font-mono">{info.email}</span>. You can also share this link directly:</>
+              : <>Email isn&apos;t configured, so no invite was sent. Share this activation link with <span className="font-mono">{info.email}</span> (valid for 7 days):</>}
+          </span>
+        </span>
+        {onDismiss && (
+          <button onClick={onDismiss} className="text-zinc-500 hover:text-zinc-300" aria-label="Dismiss"><X size={14} /></button>
+        )}
+      </div>
+      <div className="flex gap-2">
+        <input readOnly value={info.link} onFocus={e => e.target.select()} className="flex-1 px-2 py-1 bg-zinc-950 border border-zinc-800 rounded font-mono text-[11px] text-zinc-300" />
+        <button
+          type="button"
+          onClick={async () => setCopied(await copyToClipboard(info.link))}
+          className="px-2 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded flex items-center gap-1"
+        >
+          <Copy size={12} /> {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+    </div>
+  );
+};
 
 const Batches = () => {
   const [batches, setBatches] = useState([]);
@@ -10,18 +54,25 @@ const Batches = () => {
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
-  
+
   const [newBatch, setNewBatch] = useState({ name: '', branch: '', section: '', year: new Date().getFullYear() });
 
   // Add student modal state
   const [showAddModal, setShowAddModal] = useState(false);
   const [newStudent, setNewStudent] = useState({ name: '', email: '', rollNumber: '', branch: '', year: '', cgpa: '' });
   const [submittingStudent, setSubmittingStudent] = useState(false);
-  const [successMessage, setSuccessMessage] = useState('');
+  const [addedInvite, setAddedInvite] = useState(null);
+
+  // Invite link / import report / academic editor
+  const [rowInvite, setRowInvite] = useState(null);
+  const [importResult, setImportResult] = useState(null);
+  const [editingStudent, setEditingStudent] = useState(null);
 
   // Sidebar & Dropdown UI states
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [activeDropdown, setActiveDropdown] = useState(null);
+  // The row menu is positioned against the viewport so the table's scroll box can't clip it.
+  const [menuPos, setMenuPos] = useState(null);
 
   // Pagination states
   const [page, setPage] = useState(1);
@@ -110,51 +161,52 @@ const Batches = () => {
       })
       .catch(error => {
         console.error("Error downloading roster:", error);
-        alert("Failed to download roster.");
+        toast.error("Failed to download roster.");
       });
   };
 
   const handleFileUpload = async (e) => {
     if (!selectedBatch || !e.target.files[0]) return;
-    
+
     const formData = new FormData();
     formData.append('file', e.target.files[0]);
-    
+
     setUploading(true);
+    setImportResult(null);
     try {
-      await axios.post(`/batches/${selectedBatch._id}/students`, formData, {
+      const { data } = await axios.post(`/batches/${selectedBatch._id}/students`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
-      alert('Students imported successfully!');
-      fetchStudents(); 
-      fetchBatches(); 
+      setImportResult(data);
+      fetchStudents();
+      fetchBatches();
     } catch (error) {
       console.error('Error uploading CSV', error);
-      alert('Error uploading file. Check console.');
+      setImportResult({ error: error.response?.data?.error || 'Error uploading file.' });
     } finally {
       setUploading(false);
-      e.target.value = ''; 
+      e.target.value = '';
     }
   };
 
   const handleAddStudent = async (e) => {
     e.preventDefault();
     if (!newStudent.name || !newStudent.email) {
-      alert("Name and Email are required.");
+      toast.error("Name and Email are required.");
       return;
     }
     setSubmittingStudent(true);
-    setSuccessMessage('');
+    setAddedInvite(null);
     try {
-      await axios.post(`/batches/${selectedBatch._id}/students/single`, {
+      const { data } = await axios.post(`/batches/${selectedBatch._id}/students/single`, {
         name: newStudent.name,
         email: newStudent.email,
         rollNumber: newStudent.rollNumber,
         branch: newStudent.branch || selectedBatch.branch,
         year: newStudent.year ? Number(newStudent.year) : Number(selectedBatch.year),
-        cgpa: newStudent.cgpa ? Number(newStudent.cgpa) : 0
+        cgpa: newStudent.cgpa !== '' ? Number(newStudent.cgpa) : undefined
       });
-      setSuccessMessage('Student account created. Share their login email with the default password: student123.');
+      setAddedInvite({ email: data.email, link: data.inviteLink, emailed: data.emailed });
       setNewStudent({
         name: '',
         email: '',
@@ -166,7 +218,7 @@ const Batches = () => {
       fetchStudents();
       fetchBatches();
     } catch (error) {
-      alert(error.response?.data?.error || 'Failed to add student. Ensure email is unique and valid.');
+      toast.error(error.response?.data?.error || 'Failed to add student. Ensure email is unique and valid.');
     } finally {
       setSubmittingStudent(false);
     }
@@ -177,26 +229,26 @@ const Batches = () => {
       {/* Batches Sidebar */}
       <div className="w-full lg:w-1/3 flex flex-col gap-4 flex-shrink-0">
         <h1 className="text-xl font-medium tracking-tight">Student Directory</h1>
-        
+
         <form onSubmit={createBatch} className="space-y-2 bg-zinc-950 border border-zinc-800 p-3 rounded">
           <h3 className="text-xs font-medium text-zinc-400 uppercase tracking-widest mb-2">Create Cohort</h3>
-          <input 
+          <input
             type="text" placeholder="Cohort Name (e.g. CSE 2025)" required
             className="w-full px-2 py-1.5 bg-zinc-900 border border-zinc-800 rounded text-sm focus:outline-none focus:border-zinc-700"
             value={newBatch.name} onChange={e => setNewBatch({...newBatch, name: e.target.value})}
           />
           <div className="flex gap-2">
-            <input 
+            <input
               type="text" placeholder="Branch" required
               className="w-1/3 px-2 py-1.5 bg-zinc-900 border border-zinc-800 rounded text-sm focus:outline-none focus:border-zinc-700"
               value={newBatch.branch} onChange={e => setNewBatch({...newBatch, branch: e.target.value})}
             />
-            <input 
+            <input
               type="text" placeholder="Section"
               className="w-1/3 px-2 py-1.5 bg-zinc-900 border border-zinc-800 rounded text-sm focus:outline-none focus:border-zinc-700"
               value={newBatch.section} onChange={e => setNewBatch({...newBatch, section: e.target.value})}
             />
-            <input 
+            <input
               type="number" placeholder="Year" required
               className="w-1/3 px-2 py-1.5 bg-zinc-900 border border-zinc-800 rounded text-sm focus:outline-none focus:border-zinc-700 font-mono"
               value={newBatch.year} onChange={e => setNewBatch({...newBatch, year: parseInt(e.target.value) || ''})}
@@ -213,8 +265,8 @@ const Batches = () => {
           </div>
           <div className="divide-y divide-zinc-800/50">
             {batches.map(batch => (
-              <div 
-                key={batch._id} 
+              <div
+                key={batch._id}
                 onClick={() => selectBatch(batch)}
                 className={`px-4 py-3 cursor-pointer transition-colors flex justify-between items-center ${
                   selectedBatch?._id === batch._id ? 'bg-primary-500/10 border-l-2 border-primary-500' : 'hover:bg-zinc-900 border-l-2 border-transparent'
@@ -242,14 +294,14 @@ const Batches = () => {
               </div>
               <div className="flex items-center gap-2">
                 {selectedBatch.studentIds?.length > 0 && (
-                  <button 
+                  <button
                     onClick={handleDownloadRoster}
                     className="bg-zinc-850 hover:bg-zinc-800 text-zinc-300 px-3 py-1 text-xs font-medium rounded flex items-center gap-1.5 transition-colors border border-zinc-800"
                   >
                     <Download size={14} /> Export Roster
                   </button>
                 )}
-                <button 
+                <button
                   onClick={() => {
                     setNewStudent({
                       name: '',
@@ -271,6 +323,41 @@ const Batches = () => {
                 </label>
               </div>
             </div>
+
+            {(importResult || rowInvite) && (
+              <div className="px-4 py-3 border-b border-zinc-800 space-y-2">
+                {rowInvite && <InviteNotice key={rowInvite.link} info={rowInvite} onDismiss={() => setRowInvite(null)} />}
+                {importResult && (
+                  <div className={`p-3 rounded text-xs leading-relaxed border ${importResult.error ? 'bg-red-500/10 border-red-500/30 text-red-400' : 'bg-zinc-900 border-zinc-800 text-zinc-300'}`}>
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="space-y-1">
+                        <p className="font-medium">{importResult.error || importResult.message}</p>
+                        {!importResult.error && importResult.created > 0 && (
+                          <p className="text-zinc-400">
+                            {importResult.emailConfigured
+                              ? `Activation invites are being emailed to ${importResult.invitesQueued} new student(s).`
+                              : 'Email is not configured, so no invites were sent. Use "Send Invite" on each student to get a shareable activation link.'}
+                          </p>
+                        )}
+                      </div>
+                      <button onClick={() => setImportResult(null)} className="text-zinc-500 hover:text-zinc-300" aria-label="Dismiss"><X size={14} /></button>
+                    </div>
+                    {importResult.rowErrors?.length > 0 && (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-amber-400">
+                          <AlertTriangle size={12} className="inline mr-1" />{importResult.rowErrors.length} row(s) skipped
+                        </summary>
+                        <ul className="mt-1.5 space-y-0.5 font-mono text-[11px] text-zinc-400 max-h-40 overflow-y-auto">
+                          {importResult.rowErrors.slice(0, 100).map((r, i) => (
+                            <li key={i}>Line {r.line}{r.email ? ` (${r.email})` : ''}: {r.error}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Search and Filters */}
             <div className="px-4 py-2 bg-zinc-950 border-b border-zinc-800 flex flex-col sm:flex-row gap-2.5 items-center justify-between">
@@ -325,8 +412,8 @@ const Batches = () => {
                     </thead>
                     <tbody className="divide-y divide-zinc-800/50 bg-zinc-950">
                       {students.map(student => (
-                        <tr 
-                          key={student._id} 
+                        <tr
+                          key={student._id}
                           onClick={() => setSelectedStudent(student)}
                           className={`hover:bg-zinc-900/50 transition-colors cursor-pointer ${student.isActive === false ? 'opacity-50' : ''}`}
                         >
@@ -335,10 +422,15 @@ const Batches = () => {
                           <td className="px-4 py-3.5 font-mono text-xs text-zinc-400">{student.rollNumber || '-'}</td>
                           <td className="px-4 py-3.5 text-right font-mono text-zinc-300">{student.cgpa || '-'}</td>
                           <td className="px-4 py-3.5 text-right">
+                            {!student.isSetup && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 mr-1.5 rounded text-[10px] font-mono uppercase bg-amber-500/10 text-amber-400">
+                                invite pending
+                              </span>
+                            )}
                             <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono uppercase ${
                               student.placementStatus === 'not_placed' ? 'bg-zinc-800 text-zinc-400' : 'bg-primary-500/10 text-primary-500'
                             }`}>
-                              {student.placementStatus.replace(/_/g, ' ')}
+                              {(student.placementStatus || 'not_placed').replace(/_/g, ' ')}
                             </span>
                           </td>
                           <td className="px-4 py-3.5 text-right relative" onClick={e => e.stopPropagation()}>
@@ -346,23 +438,29 @@ const Batches = () => {
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const openUp = window.innerHeight - rect.bottom < 200;
+                                  setMenuPos({
+                                    right: window.innerWidth - rect.right,
+                                    ...(openUp ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 })
+                                  });
                                   setActiveDropdown(activeDropdown === student._id ? null : student._id);
                                 }}
                                 className="p-1 rounded hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-colors"
                               >
                                 <MoreVertical size={16} />
                               </button>
-                              
+
                               {activeDropdown === student._id && (
                                 <>
-                                  <div 
-                                    className="fixed inset-0 z-10" 
+                                  <div
+                                    className="fixed inset-0 z-10"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       setActiveDropdown(null);
-                                    }} 
+                                    }}
                                   />
-                                  <div className="absolute right-0 mt-1 w-48 bg-zinc-900 border border-zinc-800 rounded-lg shadow-xl z-20 overflow-hidden text-xs text-zinc-350 text-left font-sans">
+                                  <div style={menuPos} className="fixed w-48 bg-zinc-900 border border-zinc-800 rounded-lg shadow-xl z-20 overflow-hidden text-xs text-zinc-350 text-left font-sans">
                                     <button
                                       onClick={() => {
                                         setSelectedStudent(student);
@@ -373,35 +471,45 @@ const Batches = () => {
                                       <FileText size={13} className="text-primary-400" />
                                       View Details
                                     </button>
-                                    
-                                    {!student.lastLoginAt && (
+
+                                    <button
+                                      onClick={() => {
+                                        setEditingStudent(student);
+                                        setActiveDropdown(null);
+                                      }}
+                                      className="w-full text-left px-3.5 py-2.5 hover:bg-zinc-850 flex items-center gap-2 hover:text-zinc-100 transition-colors"
+                                    >
+                                      <GraduationCap size={13} className="text-emerald-400" />
+                                      Edit Academic Record
+                                    </button>
+
+                                    {!student.isSetup && (
                                       <button
-                                        disabled={student.loginEmailSent}
                                         onClick={async () => {
                                           try {
-                                            await axios.post(`/batches/students/${student._id}/send-login`);
-                                            setStudents(students.map(s => s._id === student._id ? { ...s, loginEmailSent: true } : s));
-                                            alert('Login email dispatched.');
+                                            const { data } = await axios.post(`/batches/students/${student._id}/invite`);
+                                            setStudents(students.map(s => s._id === student._id ? { ...s, inviteSentAt: data.inviteSentAt } : s));
+                                            setRowInvite({ email: student.email, link: data.inviteLink, emailed: data.emailed });
                                           } catch(e) {
-                                            alert(e.response?.data?.error || 'Failed to send email.');
+                                            toast.error(e.response?.data?.error || 'Failed to create invite.');
                                           } finally {
                                             setActiveDropdown(null);
                                           }
                                         }}
-                                        className="w-full text-left px-3.5 py-2.5 hover:bg-zinc-850 flex items-center gap-2 hover:text-zinc-100 disabled:opacity-40 transition-colors"
+                                        className="w-full text-left px-3.5 py-2.5 hover:bg-zinc-850 flex items-center gap-2 hover:text-zinc-100 transition-colors"
                                       >
                                         <Mail size={13} className="text-amber-400" />
-                                        {student.loginEmailSent ? 'Mail Sent' : 'Send Login Details'}
+                                        {student.inviteSentAt ? 'Resend Invite' : 'Send Invite'}
                                       </button>
                                     )}
-                                    
+
                                     <button
                                       onClick={async () => {
                                         try {
                                           await axios.put(`/batches/students/${student._id}/status`);
                                           setStudents(students.map(s => s._id === student._id ? { ...s, isActive: s.isActive === false ? true : false } : s));
                                         } catch(e) {
-                                          alert('Failed to update status.');
+                                          toast.error('Failed to update status.');
                                         } finally {
                                           setActiveDropdown(null);
                                         }
@@ -438,7 +546,7 @@ const Batches = () => {
               )}
             </div>
 
-            <Pagination 
+            <Pagination
               page={page}
               pages={totalPages}
               limit={limit}
@@ -460,28 +568,23 @@ const Batches = () => {
           <div className="bg-zinc-900 border border-zinc-800 rounded-lg max-w-md w-full p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-zinc-800 pb-3">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-300">Add Student to Cohort</h3>
-              <button 
+              <button
                 onClick={() => {
                   setShowAddModal(false);
-                  setSuccessMessage('');
-                }} 
+                  setAddedInvite(null);
+                }}
                 className="text-zinc-500 hover:text-zinc-300"
               >
                 <X size={18} />
               </button>
             </div>
 
-            {successMessage && (
-              <div className="bg-primary-500/10 border border-primary-500/30 p-3 rounded text-xs text-primary-400 font-medium leading-relaxed flex items-start gap-1.5">
-                <Check size={16} className="text-primary-500 mt-0.5 flex-shrink-0" />
-                <span>{successMessage}</span>
-              </div>
-            )}
+            <InviteNotice info={addedInvite} />
 
             <form onSubmit={handleAddStudent} className="space-y-3.5">
               <div>
                 <label className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">Full Name *</label>
-                <input 
+                <input
                   type="text" required
                   value={newStudent.name}
                   onChange={e => setNewStudent({...newStudent, name: e.target.value})}
@@ -492,7 +595,7 @@ const Batches = () => {
 
               <div>
                 <label className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">College Email *</label>
-                <input 
+                <input
                   type="email" required
                   value={newStudent.email}
                   onChange={e => setNewStudent({...newStudent, email: e.target.value})}
@@ -504,7 +607,7 @@ const Batches = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">Roll Number</label>
-                  <input 
+                  <input
                     type="text"
                     value={newStudent.rollNumber}
                     onChange={e => setNewStudent({...newStudent, rollNumber: e.target.value})}
@@ -514,7 +617,7 @@ const Batches = () => {
                 </div>
                 <div>
                   <label className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">CGPA</label>
-                  <input 
+                  <input
                     type="number" step="0.01" min="0" max="10"
                     value={newStudent.cgpa}
                     onChange={e => setNewStudent({...newStudent, cgpa: e.target.value})}
@@ -527,7 +630,7 @@ const Batches = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">Branch</label>
-                  <input 
+                  <input
                     type="text"
                     value={newStudent.branch}
                     onChange={e => setNewStudent({...newStudent, branch: e.target.value})}
@@ -537,7 +640,7 @@ const Batches = () => {
                 </div>
                 <div>
                   <label className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">Graduation Year</label>
-                  <input 
+                  <input
                     type="number"
                     value={newStudent.year}
                     onChange={e => setNewStudent({...newStudent, year: e.target.value})}
@@ -548,17 +651,17 @@ const Batches = () => {
               </div>
 
               <div className="pt-2 flex justify-end gap-2">
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   onClick={() => {
                     setShowAddModal(false);
-                    setSuccessMessage('');
+                    setAddedInvite(null);
                   }}
                   className="px-4 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded transition-colors"
                 >
                   Cancel
                 </button>
-                <button 
+                <button
                   type="submit" disabled={submittingStudent}
                   className="px-4 py-1.5 bg-primary-500 hover:bg-primary-400 text-zinc-950 text-xs font-semibold rounded transition-colors disabled:opacity-50 flex items-center gap-1.5"
                 >
@@ -571,10 +674,21 @@ const Batches = () => {
         </div>
       )}
 
+      {editingStudent && (
+        <AcademicRecordModal
+          student={editingStudent}
+          onClose={() => setEditingStudent(null)}
+          onSaved={(updated) => {
+            setStudents(students.map(s => s._id === updated._id ? { ...s, ...updated } : s));
+            setEditingStudent(null);
+          }}
+        />
+      )}
+
       {selectedStudent && (
-        <StudentDetailsDrawer 
-          student={selectedStudent} 
-          onClose={() => setSelectedStudent(null)} 
+        <StudentDetailsDrawer
+          student={selectedStudent}
+          onClose={() => setSelectedStudent(null)}
         />
       )}
     </div>

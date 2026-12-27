@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import axios from '../../api/axios';
 import { Send, Loader2 } from 'lucide-react';
 
@@ -51,10 +52,10 @@ const AnnouncementsManager = () => {
       await axios.post('/announcements', formData);
       setFormData({ title: '', content: '', targetBatches: [], priority: 'normal' });
       fetchData();
-      alert('Announcement sent successfully!');
+      toast.success('Announcement sent successfully!');
     } catch (error) {
       console.error(error);
-      alert('Failed to send announcement');
+      toast.error('Failed to send announcement');
     } finally {
       setSending(false);
     }

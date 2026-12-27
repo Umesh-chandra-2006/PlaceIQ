@@ -10,7 +10,6 @@ const userSchema = new mongoose.Schema({
   phone: String,
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ["superadmin", "admin", "coordinator", "student"], required: true },
-  subRole: { type: String, enum: ["coordinator_free", "coordinator_paid", null], default: null },
   collegeId: { type: mongoose.Schema.Types.ObjectId, ref: "College" },
   branch: String,
   department: String,
@@ -30,6 +29,11 @@ const userSchema = new mongoose.Schema({
   resumeUpdatedAt: Date,
   isOnboarded: { type: Boolean, default: false },
   isSetup: { type: Boolean, default: false },
+  passwordChangedAt: Date, // sessions issued before this are rejected
+  mustChangePassword: { type: Boolean, default: false },
+  // Academic fields set by a coordinator (CSV import or manual edit). Students
+  // can't overwrite these; see config/constants.js ACADEMIC_FIELDS.
+  verifiedFields: { type: [String], default: [] },
   hasCompletedTour: { type: Boolean, default: false },
   setupToken: String,
   setupTokenExpiresAt: Date,
@@ -41,7 +45,7 @@ const userSchema = new mongoose.Schema({
   aiOptimizationResetDate: Date,
   placementStatus: {
     type: String,
-    enum: ["not_placed", "placed_on_campus", "placed_off_campus", "opted_out"],
+    enum: ["not_placed", "placed_on_campus", "placed_off_campus", "higher_studies", "opted_out"],
     default: "not_placed"
   },
   offers: [{
@@ -54,7 +58,7 @@ const userSchema = new mongoose.Schema({
   lastLoginAt: Date,
   applicationCount: { type: Number, default: 0 },
   isActive: { type: Boolean, default: true },
-  loginEmailSent: { type: Boolean, default: false },
+  inviteSentAt: Date,
   createdAt: { type: Date, default: Date.now }
 });
 
@@ -62,6 +66,17 @@ userSchema.index({ collegeId: 1, role: 1 });
 userSchema.index({ email: 1 });
 userSchema.index({ setupToken: 1 });
 userSchema.index({ resetPasswordToken: 1 });
+
+// Never leak secrets when a user document is serialized to a client response.
+const stripSecrets = (doc, ret) => {
+  delete ret.passwordHash;
+  delete ret.setupToken;
+  delete ret.setupTokenExpiresAt;
+  delete ret.resetPasswordToken;
+  delete ret.resetPasswordExpires;
+  return ret;
+};
+userSchema.set("toJSON", { transform: stripSecrets });
 
 module.exports = mongoose.model("User", userSchema);
 

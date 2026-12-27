@@ -1,5 +1,6 @@
 import React from 'react';
 import { Loader2, FileText } from 'lucide-react';
+import { openPrivateFile } from '../../utils/fileUtil';
 
 const OfferVerifyPanel = ({
   application,
@@ -11,8 +12,7 @@ const OfferVerifyPanel = ({
   ctcInput,
   setCtcInput,
   uploadingOffer,
-  offerFileInputRef,
-  getFileUrl
+  offerFileInputRef
 }) => {
   if (!application) return null;
 
@@ -48,14 +48,13 @@ const OfferVerifyPanel = ({
               </p>
             )}
             <div className="flex gap-4 text-xs font-mono">
-              <a 
-                href={getFileUrl(offerDetails.offerLetterUrl)} 
-                target="_blank" 
-                rel="noopener noreferrer" 
+              <button 
+                type="button"
+                onClick={() => openPrivateFile('offer', application._id)}
                 className="text-primary-500 hover:text-primary-400 underline font-semibold flex items-center gap-1.5"
               >
                 <FileText size={14} /> Open Offer PDF
-              </a>
+              </button>
             </div>
             {offerDetails.reviewNotes && (
               <div className="bg-zinc-950 p-3 rounded border border-zinc-800 text-xs font-mono mt-3">
@@ -123,14 +122,13 @@ const OfferVerifyPanel = ({
       <div className="bg-zinc-955 p-3 rounded border border-zinc-800 flex justify-between items-center">
         <div className="font-sans text-xs">
           <p className="text-zinc-400 font-mono">Package Offered: <strong className="text-zinc-200">{offerDetails.ctc || 'N/A'}</strong></p>
-          <a 
-            href={getFileUrl(offerDetails.offerLetterUrl)} 
-            target="_blank" 
-            rel="noopener noreferrer" 
+          <button 
+            type="button"
+            onClick={() => openPrivateFile('offer', application._id)}
             className="text-primary-500 hover:text-primary-400 underline font-mono text-[10px] mt-1.5 inline-flex items-center gap-1 font-semibold"
           >
             <FileText size={12} /> Inspect Uploaded PDF
-          </a>
+          </button>
         </div>
 
         {offerDetails.status === "pending_review" ? (

@@ -31,3 +31,6 @@ venv/
 uploads/
 server/uploads/
 
+
+# Local scratch files (may contain secrets)
+server/scratch/

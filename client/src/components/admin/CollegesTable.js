@@ -1,5 +1,9 @@
 import React from 'react';
-import { Loader2, Check, Trash2, MoreVertical } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { Link } from 'react-router-dom';
+import { Loader2, Trash2, MoreVertical } from 'lucide-react';
+import LicenceBadge from '../shared/LicenceBadge';
+import { formatDate } from '../../utils/licence';
 import axios from '../../api/axios';
 
 const CollegesTable = ({
@@ -10,7 +14,6 @@ const CollegesTable = ({
   copyToClipboard,
   copiedText,
   fetchColleges,
-  handleUpdateLicence,
   handleDeleteCollege,
   setGeneratedLink
 }) => {
@@ -49,12 +52,10 @@ const CollegesTable = ({
                     <td className="px-4 py-3 font-mono text-xs text-zinc-300">@{col.emailDomain}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-mono font-medium uppercase ${
-                          col.licenceStatus === 'paid' ? 'bg-emerald-500/10 text-emerald-500' :
-                          col.licenceStatus === 'expired' ? 'bg-red-500/10 text-red-500' : 'bg-amber-500/10 text-amber-500'
-                        }`}>
-                          {col.licenceStatus}
-                        </span>
+                        <LicenceBadge licence={col.licence} />
+                        {col.licence?.expiresAt && (
+                          <span className="text-[11px] text-zinc-500">until {formatDate(col.licence.expiresAt)}</span>
+                        )}
                         <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-800 text-zinc-400">
                           AI: {col.aiReviewQuota ?? 3}/mo
                         </span>
@@ -86,7 +87,7 @@ const CollegesTable = ({
                                   onClick={() => {
                                     const link = `${window.location.origin}/setup-account?email=${encodeURIComponent(col.adminEmail)}&token=${col.adminSetupToken}`;
                                     copyToClipboard(link, `copy-setup-${col._id}`);
-                                    alert("Admin setup link copied to clipboard!");
+                                    toast.success("Admin setup link copied to clipboard!");
                                     setActiveDropdown(null);
                                   }}
                                   className="w-full px-3 py-2 text-zinc-350 hover:bg-zinc-900 hover:text-zinc-100 flex items-center gap-1.5 font-medium transition-colors"
@@ -99,11 +100,11 @@ const CollegesTable = ({
                                       try {
                                         const { data } = await axios.post(`/admin/colleges/${col._id}/regenerate-setup`);
                                         setGeneratedLink(data.setupLink);
-                                        alert("Fresh setup link generated successfully! You can copy it from the setup alert card.");
+                                        toast.success("Fresh setup link generated successfully! You can copy it from the setup alert card.");
                                         fetchColleges();
                                         setActiveDropdown(null);
                                       } catch (e) {
-                                        alert(e.response?.data?.error || "Failed to regenerate setup link.");
+                                        toast.error(e.response?.data?.error || "Failed to regenerate setup link.");
                                       }
                                     }
                                   }}
@@ -114,27 +115,12 @@ const CollegesTable = ({
                                 <hr className="border-zinc-800 my-1" />
                               </>
                             )}
-                            <button 
-                              onClick={() => { handleUpdateLicence(col._id, 'paid'); setActiveDropdown(null); }}
-                              className={`w-full px-3 py-2 flex items-center justify-between transition-colors ${col.licenceStatus === 'paid' ? 'text-emerald-400 font-bold bg-emerald-500/5' : 'text-zinc-350 hover:bg-zinc-900 hover:text-zinc-100'}`}
+                            <Link
+                              to={`/admin/colleges/${col._id}/billing`}
+                              className="w-full px-3 py-2 text-zinc-350 hover:bg-zinc-900 hover:text-zinc-100 flex items-center font-medium transition-colors"
                             >
-                              <span>License: PRO</span>
-                              {col.licenceStatus === 'paid' && <Check size={10} />}
-                            </button>
-                            <button 
-                              onClick={() => { handleUpdateLicence(col._id, 'free'); setActiveDropdown(null); }}
-                              className={`w-full px-3 py-2 flex items-center justify-between transition-colors ${col.licenceStatus === 'free' ? 'text-amber-400 font-bold bg-amber-500/5' : 'text-zinc-350 hover:bg-zinc-900 hover:text-zinc-100'}`}
-                            >
-                              <span>License: FREE</span>
-                              {col.licenceStatus === 'free' && <Check size={10} />}
-                            </button>
-                            <button 
-                              onClick={() => { handleUpdateLicence(col._id, 'expired'); setActiveDropdown(null); }}
-                              className={`w-full px-3 py-2 flex items-center justify-between transition-colors ${col.licenceStatus === 'expired' ? 'text-red-400 font-bold bg-red-500/5' : 'text-zinc-350 hover:bg-zinc-900 hover:text-zinc-100'}`}
-                            >
-                              <span>License: EXPIRED</span>
-                              {col.licenceStatus === 'expired' && <Check size={10} />}
-                            </button>
+                              Licence &amp; Billing
+                            </Link>
                             <button 
                               onClick={async () => {
                                 const newQuota = prompt(`Configure monthly AI review quota for ${col.name}:`, col.aiReviewQuota || 3);
@@ -143,13 +129,13 @@ const CollegesTable = ({
                                   if (!isNaN(quotaNum) && quotaNum >= 0) {
                                     try {
                                       await axios.put(`/admin/colleges/${col._id}/upgrade`, { aiReviewQuota: quotaNum });
-                                      alert(`AI Review quota updated to ${quotaNum}`);
+                                      toast.success(`AI Review quota updated to ${quotaNum}`);
                                       fetchColleges();
                                     } catch (e) {
-                                      alert(e.response?.data?.error || "Failed to update quota");
+                                      toast.error(e.response?.data?.error || "Failed to update quota");
                                     }
                                   } else {
-                                    alert("Please enter a valid number");
+                                    toast.error("Please enter a valid number");
                                   }
                                 }
                                 setActiveDropdown(null);
@@ -163,11 +149,11 @@ const CollegesTable = ({
                               onClick={async () => {
                                 try {
                                   const { data } = await axios.put(`/admin/colleges/${col._id}/toggle-active`);
-                                  alert(data.message);
+                                  toast.success(data.message);
                                   fetchColleges();
                                   setActiveDropdown(null);
                                 } catch (e) {
-                                  alert(e.response?.data?.error || "Failed to toggle status.");
+                                  toast.error(e.response?.data?.error || "Failed to toggle status.");
                                 }
                               }}
                               className={`w-full px-3 py-2 flex items-center justify-between transition-colors ${

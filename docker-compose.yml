@@ -1,11 +1,11 @@
-version: '3.8'
-
+# Local use. Needs JWT_SECRET and SCRAPER_API_KEY in a .env file next to this
+# file or in the shell. Ports are only reachable from this computer.
 services:
   mongodb:
     image: mongo:6.0
     container_name: placeiq-mongodb
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo-data:/data/db
 
@@ -15,11 +15,15 @@ services:
       dockerfile: Dockerfile
     container_name: placeiq-server
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     environment:
       - PORT=5000
       - MONGODB_URI=mongodb://mongodb:27017/placeiq
-      - NODE_ENV=production
+      - NODE_ENV=development
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET}
+      - CLIENT_URL=${CLIENT_URL:-http://localhost:3000}
+      - SCRAPER_SERVICE_URL=http://scraper:8000
+      - SCRAPER_API_KEY=${SCRAPER_API_KEY:?Set SCRAPER_API_KEY}
     depends_on:
       - mongodb
 
@@ -29,11 +33,13 @@ services:
       dockerfile: Dockerfile
     container_name: placeiq-scraper
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - PORT=8000
-    depends_on:
-      - server
+      - SCRAPER_API_KEY=${SCRAPER_API_KEY:?Set SCRAPER_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
 
 volumes:
   mongo-data:

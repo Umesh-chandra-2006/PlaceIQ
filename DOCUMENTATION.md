@@ -45,7 +45,7 @@ This document is the comprehensive technical reference for PlaceIQ — a multi-t
 | Docker + docker-compose | Containerized deployment (3 services: server, scraper, mongodb) |
 | GitHub Actions CI | Automated testing pipeline |
 | ESLint + Prettier | Code quality and formatting |
-| Jest + Supertest | Backend test suite (22 tests across 6 suites) |
+| Jest + Supertest | Backend test suite (155 tests across 18 suites) |
 
 ---
 
@@ -107,7 +107,9 @@ PAGINATION_DEFAULTS: { DEFAULT_LIMIT: 20, MAX_LIMIT: 100 }
 ```
 
 ### Coordinator Tiers
-| Feature | Free (`coordinator_free`) | Paid (`coordinator_paid`) |
+The college's licence decides this (`services/licence.js`). A paid licence keeps working for 14 days after it expires.
+
+| Feature | Free or expired | Paid |
 |---|---|---|
 | Job postings | 5 max active | Unlimited |
 | AI summarization | ✅ | ✅ |
@@ -126,7 +128,6 @@ PAGINATION_DEFAULTS: { DEFAULT_LIMIT: 20, MAX_LIMIT: 100 }
 | `name`, `email` | String | `email` indexed, unique |
 | `passwordHash` | String | bcrypt hashed |
 | `role` | String | `superadmin`, `admin`, `coordinator`, `student` |
-| `subRole` | String | `coordinator_free`, `coordinator_paid` |
 | `collegeId` | ObjectId | Tenant scoping |
 | `isSetup` | Boolean | Account activation status |
 | `setupToken`, `setupTokenExpires` | String, Date | Magic link provisioning |
@@ -167,6 +168,8 @@ PAGINATION_DEFAULTS: { DEFAULT_LIMIT: 20, MAX_LIMIT: 100 }
 |---|---|---|
 | `name`, `emailDomain` | String | Institution identity |
 | `licenceStatus` | Enum | `free`, `paid`, `expired` |
+| `licenceExpiresAt` | Date | Blank = never expires |
+| `studentLimit` | Number | Active students allowed; blank = unlimited |
 | `departments` | [String] | Configured by admin |
 | `cgpaScale` | Number | 5 or 10 |
 | `aiReviewQuota` | Number | Monthly AI reviews per student (default: 3) |
@@ -235,7 +238,24 @@ All protected routes require `Authorization: Bearer <token>` header.
 | `PUT` | `/college-settings` | Update departments / CGPA scale | Admin |
 | `POST` | `/coordinators` | Provision a coordinator | Admin |
 | `GET` | `/coordinators` | List college coordinators | Admin |
-| `POST` | `/upgrade-simulation` | Simulate plan upgrade (dev) | Superadmin/Admin |
+
+### Billing (`/api/billing`)
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| `GET` | `/me` | Own plan, invoices, open quote request | Admin |
+| `POST` | `/quote-requests` | Request a quote | Admin |
+| `GET` | `/quote-requests` | Open quote requests | Superadmin |
+| `POST` | `/quote-requests/:id/close` | Dismiss a request | Superadmin |
+| `GET` / `PUT` | `/colleges/:id` | A college's licence and billing details | Superadmin |
+| `POST` | `/colleges/:id/invoices` | Record an issued invoice | Superadmin |
+| `POST` | `/invoices/:id/pay` | Record payment and activate the licence | Superadmin |
+| `POST` | `/invoices/:id/void` | Void an unpaid invoice | Superadmin |
+
+### Files (`/api/files`)
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| `GET` | `/resume/:studentId` | Résumé PDF | The student, their college's staff |
+| `GET` | `/offer/:applicationId` | Offer letter PDF | The student, their college's staff |
 
 ### Jobs (`/api/jobs`) — 8 endpoints
 
@@ -269,10 +289,11 @@ All protected routes require `Authorization: Bearer <token>` header.
 | `GET` | `/` | List batches (paginated) | Coordinator |
 | `POST` | `/` | Create a new batch | Coordinator |
 | `GET` | `/:id/students` | List students (search + filter + paginate) | Coordinator |
-| `POST` | `/:id/students` | Bulk import students via CSV | Coordinator |
-| `POST` | `/:id/students/single` | Add single student | Coordinator |
+| `POST` | `/:id/students` | Bulk import via CSV: creates invite-only accounts, updates academic records of existing students, returns per-row errors | Coordinator |
+| `POST` | `/:id/students/single` | Add single student and send an activation invite (returns the link) | Coordinator |
+| `PUT` | `/students/:id/academics` | Edit a student's verified academic record / placement outcome (audited) | Coordinator |
 | `PUT` | `/students/:id/status` | Toggle student active/inactive | Coordinator |
-| `POST` | `/students/:id/send-login` | Email login credentials to student | Coordinator |
+| `POST` | `/students/:id/invite` | (Re)send activation invite to a student who hasn't activated (returns the link) | Coordinator |
 | `DELETE` | `/:id/students/:studentId` | Remove student + cancel pending apps | Coordinator |
 
 ### Students (`/api/students`) — 4 endpoints
@@ -335,7 +356,7 @@ All protected routes require `Authorization: Bearer <token>` header.
 | Layer | Implementation |
 |---|---|
 | **Authentication** | JWT (7-day expiry) with bcrypt password hashing |
-| **Authorization** | Role-based middleware (`requireRole`) + tier checks (`requirePaid`) |
+| **Authorization** | Role-based middleware (`requireRole`) + licence checks (`requireFeature`) |
 | **Rate Limiting** | 20 requests / 15 minutes on all auth endpoints |
 | **Security Headers** | Helmet.js (CSP, HSTS, X-Frame-Options, X-Content-Type-Options) |
 | **CORS** | Restricted to `CLIENT_URL` origin with credentials |
@@ -396,7 +417,7 @@ cd server
 npm test
 ```
 
-**Test suites:** 6 | **Tests:** 22 | **Framework:** Jest + Supertest + mongodb-memory-server
+**Test suites:** 18 | **Tests:** 155 | **Framework:** Jest + Supertest + mongodb-memory-server
 
 | Suite | Coverage |
 |---|---|
@@ -406,3 +427,29 @@ npm test
 | `storageService.test.js` | Cloudinary upload, file validation |
 | `ats.test.js` | ATS scoring, synonym matching |
 | `requireRole.test.js` | Role-based access control |
+
+---
+
+## Student Accounts, Academic Records & Accreditation Reports
+
+### Account activation
+- Students are created by CSV import or "Add Student" with **no usable password**. Each gets a single-use activation link (`/setup-account`, valid 7 days) emailed to their college address. The coordinator can always copy or re-issue the link from the student directory ("Send Invite").
+- Passwords must be at least 8 characters (setup, reset and change).
+- Accounts created by older versions with the shared `student123` password are flagged by `npm run migrate:legacy -- --apply` and must change their password before onboarding or applying.
+
+### CSV import format
+Headers are matched case-insensitively, ignoring spaces: `Name, Email, Roll Number, Branch, Department, Section, Year, CGPA, TenthPercent, TwelfthPercent, ActiveBacklogs, Backlogs, Phone`. Only `Email` (and `Name` for new students) is required. Any `Password` column is ignored. Re-importing a file updates the academic fields of existing students in the same college.
+
+### Academic record lock
+`branch, department, section, rollNumber, year, cgpa, tenthPercent, twelfthPercent, activeBacklogs, backlogs` provided by a coordinator are stored in `verifiedFields`. Students may fill non-verified fields once, during onboarding; afterwards only coordinators can change academic fields (`PUT /api/batches/students/:id/academics`, recorded in the audit log). `PUT /api/students/profile` returns `403 ACADEMICS_LOCKED` if a student tries.
+
+### Accreditation reports (`/api/export`, coordinator or college admin)
+| Route | Output |
+|---|---|
+| `GET /naac-placement?fromYear=&toYear=` | NAAC criterion 5.2.1: one row per placed student (year, contact, programme, employer + contact, package INR p.a.) |
+| `GET /nirf-placement?fromYear=&toYear=` | Per graduating year and department: graduating, placed, placement %, median/highest/average salary, higher studies, opted out |
+
+Counting rules: years are graduation years (`User.year`); only active students are included; a student is placed with a full-time/PPO offer (internship-only offers don't count), a manual offer, or a placed outcome set by the coordinator; each student counts once at their highest package; the verified offer-letter CTC wins over the job's advertised CTC; ranges use the lower bound and monthly figures are annualised; unparseable salaries are left blank. NIRF intake/admission figures aren't tracked and must be added manually.
+
+### Email
+One SMTP-based mailer (`server/services/notify.js`) handles invites, password resets, reminders and announcements. Configure `SMTP_HOST/PORT/USER/PASS` and `EMAIL_FROM` (see `server/.env.example`); verify SPF and DKIM for the sending domain. Bulk sends are BCC'd in chunks of 50. Without configuration, emails are skipped and the UI shows shareable links instead.

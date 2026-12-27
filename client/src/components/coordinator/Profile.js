@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import axios from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+import LicenceBadge from '../shared/LicenceBadge';
+import { formatDate } from '../../utils/licence';
 import { User, Building, Loader2 } from 'lucide-react';
 
 const Profile = () => {
@@ -29,8 +31,6 @@ const Profile = () => {
       </div>
     );
   }
-
-  const isPaid = user?.subRole === 'coordinator_paid' || college?.licenceStatus === 'paid';
 
   return (
     <div className="space-y-6 text-zinc-100 max-w-4xl">
@@ -65,12 +65,8 @@ const Profile = () => {
               <span className="text-zinc-300 font-medium uppercase text-xs tracking-wider">{user?.role}</span>
             </div>
             <div className="flex justify-between py-1">
-              <span className="text-zinc-500 uppercase text-xs">Access Tier</span>
-              <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold tracking-widest ${
-                isPaid ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-zinc-800 text-zinc-400'
-              }`}>
-                {isPaid ? 'Paid Pro' : 'Free Trial'}
-              </span>
+              <span className="text-zinc-500 uppercase text-xs">College Plan</span>
+              <LicenceBadge licence={college?.licence} />
             </div>
             <div className="pt-4 border-t border-zinc-900 flex justify-between items-center mt-2">
               <span className="text-zinc-500 text-xs uppercase">Help & Tour</span>
@@ -113,8 +109,8 @@ const Profile = () => {
               <span className="text-zinc-300 font-medium">@{college?.emailDomain || 'Loading...'}</span>
             </div>
             <div className="flex justify-between py-1">
-              <span className="text-zinc-500 uppercase text-xs">License Status</span>
-              <span className="text-zinc-300 font-medium capitalize">{college?.licenceStatus || 'free'}</span>
+              <span className="text-zinc-500 uppercase text-xs">Licence Valid Until</span>
+              <span className="text-zinc-300 font-medium">{formatDate(college?.licence?.expiresAt)}</span>
             </div>
           </div>
 

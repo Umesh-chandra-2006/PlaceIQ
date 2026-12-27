@@ -379,24 +379,7 @@ describe("Admin Routes Test", () => {
       // Verify in DB
       const coordUser = await User.findOne({ email: "coord1@coord.edu" });
       expect(coordUser.role).toBe("coordinator");
-      expect(coordUser.subRole).toBe("coordinator_free");
       expect(coordUser.collegeId.toString()).toBe(college._id.toString());
-    });
-
-    it("should assign coordinator_paid subRole for paid college", async () => {
-      college.licenceStatus = "paid";
-      await college.save();
-
-      const res = await request(app)
-        .post("/api/admin/coordinators")
-        .send({
-          name: "Paid Coordinator",
-          email: "paid@coord.edu"
-        });
-
-      expect(res.statusCode).toBe(201);
-      const coordUser = await User.findOne({ email: "paid@coord.edu" });
-      expect(coordUser.subRole).toBe("coordinator_paid");
     });
 
     it("should return 400 for duplicate email", async () => {

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import FocusTrap from 'focus-trap-react';
 import { X, User, GraduationCap, Award, FileText, Clock } from 'lucide-react';
 import axios from '../../api/axios';
-import { getFileUrl } from '../../utils/fileUtil';
+import { openPrivateFile } from '../../utils/fileUtil';
 
 const StudentDetailsDrawer = ({ student, onClose }) => {
   const [activeTab, setActiveTab] = useState("profile"); // "profile" | "applications"
@@ -196,14 +196,13 @@ const StudentDetailsDrawer = ({ student, onClose }) => {
                     Student Resume
                   </h3>
                   {student.resumeUrl ? (
-                    <a 
-                      href={getFileUrl(student.resumeUrl)} 
-                      target="_blank" 
-                      rel="noopener noreferrer" 
+                    <button 
+                      type="button"
+                      onClick={() => openPrivateFile('resume', student._id)}
                       className="inline-flex items-center gap-2 px-4 py-2 bg-zinc-900 border border-zinc-800 rounded-lg text-xs font-medium text-primary-400 hover:text-primary-300 hover:border-zinc-700 transition-all font-mono"
                     >
                       <FileText size={14} /> Open Compiled Resume (PDF)
-                    </a>
+                    </button>
                   ) : (
                     <p className="text-xs text-zinc-650 italic">No resume uploaded/created yet.</p>
                   )}

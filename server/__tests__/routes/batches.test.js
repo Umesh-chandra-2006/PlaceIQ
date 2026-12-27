@@ -22,6 +22,7 @@ jest.mock("../../middleware/auth", () => ({
 const batchesRouter = require("../../routes/batches");
 const dbHelper = require("../../test-helpers/dbHelper");
 const Batch = require("../../models/Batch");
+const College = require("../../models/College");
 const User = require("../../models/User");
 const Job = require("../../models/Job");
 const Application = require("../../models/Application");
@@ -224,6 +225,7 @@ describe("Batches Routes Test", () => {
     let batch;
 
     beforeEach(async () => {
+      await College.create({ _id: mockUser.collegeId, name: "Test College", emailDomain: "test.edu" });
       batch = await Batch.create({
         name: "Single Add Batch",
         collegeId: mockUser.collegeId,

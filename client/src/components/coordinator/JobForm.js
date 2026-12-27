@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from '../../api/axios';
 import { ArrowLeft, Loader2, Briefcase, GraduationCap } from 'lucide-react';
@@ -108,7 +109,7 @@ const JobForm = () => {
       
       navigate('/coordinator/jobs');
     } catch (error) {
-      alert(error.response?.data?.error || "Failed to save job");
+      toast.error(error.response?.data?.error || "Failed to save job");
     } finally {
       setLoading(false);
     }

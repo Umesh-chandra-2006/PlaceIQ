@@ -8,12 +8,52 @@ const College = require("../models/College");
 const { protect } = require("../middleware/auth");
 const { requireRole } = require("../middleware/requireRole");
 const cacheMiddleware = require("../middleware/cache");
+const { buildSetupLink } = require("../services/invite");
+const { getClientOrigin } = require("../utils/clientOrigin");
+const { getLicence } = require("../services/licence");
+
+const LICENCE_STATUSES = ["free", "paid", "expired"];
+
+/**
+ * Validate licence settings from a request. Returns { update } or { error }.
+ * Blank expiry = never expires; blank student limit = unlimited.
+ */
+const parseLicenceInput = (body, college) => {
+  const update = {};
+  if (body.licenceStatus !== undefined) {
+    if (!LICENCE_STATUSES.includes(body.licenceStatus)) return { error: "Invalid licence status." };
+    update.licenceStatus = body.licenceStatus;
+  }
+  if (body.licenceExpiresAt !== undefined) {
+    const date = body.licenceExpiresAt ? new Date(body.licenceExpiresAt) : null;
+    if (date && isNaN(date)) return { error: "Invalid expiry date." };
+    update.licenceExpiresAt = date;
+  }
+  if (body.studentLimit !== undefined) {
+    const limit = body.studentLimit === null || body.studentLimit === "" ? null : Number(body.studentLimit);
+    if (limit !== null && !(Number.isInteger(limit) && limit > 0)) {
+      return { error: "Student limit must be a whole number, or blank for unlimited." };
+    }
+    update.studentLimit = limit;
+  }
+  if (body.aiReviewQuota !== undefined) {
+    const quota = Number(body.aiReviewQuota);
+    if (!Number.isInteger(quota) || quota < 0) return { error: "AI review quota must be a whole number." };
+    update.aiReviewQuota = quota;
+  }
+  if (update.licenceStatus === "paid") {
+    const next = { ...college, ...update };
+    if (!getLicence(next).isPaid) return { error: "Set an expiry date in the future to activate this licence." };
+  }
+  return { update };
+};
 
 
 // @route   POST /api/admin/colleges
 router.post("/colleges", protect, requireRole("superadmin"), async (req, res) => {
   try {
-    const { name, licenceStatus, adminName, adminEmail, aiReviewQuota } = req.body;
+    const { name, adminName } = req.body;
+    const adminEmail = String(req.body.adminEmail || "").trim().toLowerCase();
     // Sanitize: strip any accidental leading '@' the super-admin may have typed
     const emailDomain = (req.body.emailDomain || "").replace(/^@+/, "").trim().toLowerCase();
 
@@ -29,6 +69,9 @@ router.post("/colleges", protect, requireRole("superadmin"), async (req, res) =>
     if (!adminEmail.toLowerCase().endsWith(`@${emailDomain}`)) {
       return res.status(400).json({ error: `Admin email must end with @${emailDomain}` });
     }
+
+    const { update: licenceFields, error: licenceError } = parseLicenceInput(req.body);
+    if (licenceError) return res.status(400).json({ error: licenceError });
 
     // Check if college domain already exists
     const existingCollege = await College.findOne({ emailDomain });
@@ -55,8 +98,7 @@ router.post("/colleges", protect, requireRole("superadmin"), async (req, res) =>
     const college = await College.create({
       name,
       emailDomain,
-      licenceStatus: licenceStatus || "free",
-      aiReviewQuota: aiReviewQuota !== undefined ? Number(aiReviewQuota) : 3
+      ...licenceFields
     });
 
     const setupToken = crypto.randomBytes(20).toString("hex");
@@ -74,9 +116,7 @@ router.post("/colleges", protect, requireRole("superadmin"), async (req, res) =>
       setupTokenExpiresAt
     });
 
-    const clientOrigin = req.headers.origin || req.headers.referer || "http://localhost:3000";
-    const origin = clientOrigin.replace(/\/$/, "");
-    const setupLink = `${origin}/setup-account?email=${encodeURIComponent(adminEmail)}&token=${setupToken}`;
+    const setupLink = buildSetupLink(getClientOrigin(req), adminEmail, setupToken);
 
     res.status(201).json({
       college,
@@ -95,30 +135,15 @@ router.post("/colleges", protect, requireRole("superadmin"), async (req, res) =>
 // @route   PUT /api/admin/colleges/:id/upgrade
 router.put("/colleges/:id/upgrade", protect, requireRole("superadmin"), async (req, res) => {
   try {
-    const { licenceStatus, aiReviewQuota } = req.body;
-    const update = {};
-    if (licenceStatus !== undefined) update.licenceStatus = licenceStatus;
-    if (aiReviewQuota !== undefined) update.aiReviewQuota = Number(aiReviewQuota);
+    const existing = await College.findById(req.params.id).lean();
+    if (!existing) return res.status(404).json({ error: "College not found" });
+    const { update, error } = parseLicenceInput(req.body, existing);
+    if (error) return res.status(400).json({ error });
 
-    const college = await College.findByIdAndUpdate(
-      req.params.id, 
-      update, 
-      { new: true }
-    );
-    if (!college) return res.status(404).json({ error: "College not found" });
+    const college = await College.findByIdAndUpdate(req.params.id, update, { new: true });
 
     // Clear tenant settings / college details cache
     cacheMiddleware.clearCache(req.params.id);
-
-    // Propagate role changes to coordinators of this college
-    if (licenceStatus !== undefined) {
-      const User = require("../models/User");
-      const subRole = licenceStatus === "paid" ? "coordinator_paid" : "coordinator_free";
-      await User.updateMany(
-        { collegeId: req.params.id, role: "coordinator" },
-        { subRole }
-      );
-    }
 
     res.json(college);
   } catch (error) {
@@ -132,6 +157,7 @@ router.get("/colleges", protect, requireRole("superadmin"), async (req, res) => 
     const colleges = await College.find({ isDeleted: { $ne: true } }).lean();
     const User = require("../models/User");
     for (let col of colleges) {
+      col.licence = getLicence(col);
       const adminUser = await User.findOne({ collegeId: col._id, role: "admin" });
       if (adminUser) {
         col.adminEmail = adminUser.email;
@@ -172,43 +198,6 @@ router.put("/college-settings", protect, requireRole("admin"), async (req, res) 
   }
 });
 
-// @route   POST /api/admin/upgrade-simulation
-// @desc    Simulate upgrading a college to the paid plan (developer testing)
-router.post("/upgrade-simulation", protect, requireRole("superadmin", "admin"), async (req, res) => {
-  try {
-    const User = require("../models/User");
-    const user = await User.findById(req.user.id);
-    if (!user.collegeId) {
-      return res.status(400).json({ error: "User does not belong to any college." });
-    }
-
-    const college = await College.findById(user.collegeId);
-    if (!college) return res.status(404).json({ error: "College not found." });
-
-    college.licenceStatus = "paid";
-    await college.save();
-
-    // Clear cache for settings / college config
-    cacheMiddleware.clearCache(college._id);
-
-    // Dynamically upgrade all coordinators of this college to paid subRole
-    await User.updateMany(
-      { collegeId: college._id, role: "coordinator" },
-      { subRole: "coordinator_paid" }
-    );
-
-    // If the upgrading user is a coordinator, update their in-memory session too
-    if (user.role === "coordinator") {
-      user.subRole = "coordinator_paid";
-      await user.save();
-    }
-
-    res.json({ message: "College successfully upgraded to paid tier.", college, userSubRole: user.subRole });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
 // @route   GET /api/admin/college-settings
 router.get("/college-settings", protect, requireRole("admin"), async (req, res) => {
   try {
@@ -228,7 +217,8 @@ router.get("/college-settings", protect, requireRole("admin"), async (req, res) 
 // @desc    Provision a coordinator (whitelisted setup link)
 router.post("/coordinators", protect, requireRole("admin"), async (req, res) => {
   try {
-    const { name, email } = req.body;
+    const { name } = req.body;
+    const email = String(req.body.email || "").trim().toLowerCase();
     if (!name || !email) {
       return res.status(400).json({ error: "Name and email are required." });
     }
@@ -240,11 +230,10 @@ router.post("/coordinators", protect, requireRole("admin"), async (req, res) => 
       return res.status(400).json({ error: "Admin does not belong to any college." });
     }
 
-    // Check college status to assign subRole and get emailDomain
     const college = await College.findById(adminUser.collegeId);
     if (!college) return res.status(404).json({ error: "College not found." });
 
-    if (!email.endsWith(`@${college.emailDomain}`)) {
+    if (!email.endsWith(`@${college.emailDomain.toLowerCase()}`)) {
       return res.status(400).json({ error: `Coordinator email must end with @${college.emailDomain}` });
     }
 
@@ -263,16 +252,13 @@ router.post("/coordinators", protect, requireRole("admin"), async (req, res) => 
       email,
       passwordHash: dummyHash,
       role: "coordinator",
-      subRole: college.licenceStatus === "paid" ? "coordinator_paid" : "coordinator_free",
       collegeId: adminUser.collegeId,
       isSetup: false,
       setupToken,
       setupTokenExpiresAt
     });
 
-    const clientOrigin = req.headers.origin || req.headers.referer || "http://localhost:3000";
-    const origin = clientOrigin.replace(/\/$/, "");
-    const setupLink = `${origin}/setup-account?email=${encodeURIComponent(email)}&token=${setupToken}`;
+    const setupLink = buildSetupLink(getClientOrigin(req), email, setupToken);
 
     res.status(201).json({
       coordinator: {
@@ -298,10 +284,13 @@ router.get("/coordinators", protect, requireRole("admin"), async (req, res) => {
       return res.status(400).json({ error: "Admin does not belong to any college." });
     }
 
+    // .lean() returns plain objects so the schema's toJSON transform (which strips
+    // setupToken) does not apply — the provisioning admin legitimately needs the
+    // token to rebuild a pending coordinator's setup link.
     const coordinators = await User.find({
       collegeId: adminUser.collegeId,
       role: "coordinator"
-    }).select("name email isSetup setupToken");
+    }).select("name email isSetup setupToken").lean();
 
     res.json(coordinators);
   } catch (error) {
@@ -337,9 +326,7 @@ router.post("/coordinators/:id/regenerate-setup", protect, requireRole("admin"),
     coordinator.setupTokenExpiresAt = setupTokenExpiresAt;
     await coordinator.save();
 
-    const clientOrigin = req.headers.origin || req.headers.referer || "http://localhost:3000";
-    const origin = clientOrigin.replace(/\/$/, "");
-    const setupLink = `${origin}/setup-account?email=${encodeURIComponent(coordinator.email)}&token=${setupToken}`;
+    const setupLink = buildSetupLink(getClientOrigin(req), coordinator.email, setupToken);
 
     res.json({ setupLink });
   } catch (error) {
@@ -389,9 +376,7 @@ router.post("/colleges/:id/regenerate-setup", protect, requireRole("superadmin")
     adminUser.setupTokenExpiresAt = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
     await adminUser.save();
 
-    const clientOrigin = req.headers.origin || req.headers.referer || "http://localhost:3000";
-    const origin = clientOrigin.replace(/\/$/, "");
-    const setupLink = `${origin}/setup-account?email=${encodeURIComponent(adminUser.email)}&token=${adminUser.setupToken}`;
+    const setupLink = buildSetupLink(getClientOrigin(req), adminUser.email, adminUser.setupToken);
 
     res.json({ setupLink });
   } catch (error) {

@@ -8,7 +8,6 @@ let mockUser = {
   _id: new mongoose.Types.ObjectId(),
   id: new mongoose.Types.ObjectId(),
   role: "coordinator",
-  subRole: "coordinator_paid",
   collegeId
 };
 
@@ -28,12 +27,14 @@ jest.mock("../../services/scraper", () => ({
   scrapeUnstop: jest.fn().mockResolvedValue({})
 }));
 jest.mock("../../services/broadcast", () => ({
-  broadcastJob: jest.fn().mockResolvedValue()
+  broadcastJob: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }),
+  isWhatsAppConfigured: () => true
 }));
 
 const jobsRouter = require("../../routes/jobs");
 const dbHelper = require("../../test-helpers/dbHelper");
 const Job = require("../../models/Job");
+const College = require("../../models/College");
 
 const app = express();
 app.use(express.json());
@@ -54,8 +55,8 @@ describe("Jobs Routes Test", () => {
     mockUser._id = new mongoose.Types.ObjectId();
     mockUser.id = mockUser._id;
     mockUser.role = "coordinator";
-    mockUser.subRole = "coordinator_paid";
     mockUser.collegeId = collegeId;
+    await College.create({ _id: collegeId, name: "Test", emailDomain: "test.edu", licenceStatus: "paid" });
   });
 
   // ──────────────────────────────────────────────
@@ -171,7 +172,7 @@ describe("Jobs Routes Test", () => {
     });
 
     it("should enforce free tier limit of 5 active jobs", async () => {
-      mockUser.subRole = "coordinator_free";
+      await College.updateOne({ _id: collegeId }, { licenceStatus: "free" });
 
       for (let i = 0; i < 5; i++) {
         await Job.create({
@@ -196,8 +197,6 @@ describe("Jobs Routes Test", () => {
     });
 
     it("should allow paid coordinator to exceed 5 active jobs", async () => {
-      mockUser.subRole = "coordinator_paid";
-
       for (let i = 0; i < 5; i++) {
         await Job.create({
           title: `Active Job ${i}`,
@@ -212,7 +211,8 @@ describe("Jobs Routes Test", () => {
         .post("/api/jobs")
         .send({
           title: "Sixth Job Paid",
-          company: "Premium Co"
+          company: "Premium Co",
+          status: "active"
         });
 
       expect(res.statusCode).toBe(201);

@@ -3,10 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import axios from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import { Loader2, ShieldAlert, Key } from 'lucide-react';
-import toast, { Toaster } from 'react-hot-toast';
+import toast from 'react-hot-toast';
 
 const ChangePassword = () => {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const navigate = useNavigate();
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -14,13 +14,14 @@ const ChangePassword = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const isFirstLogin = user?.role === 'student' && !user?.isOnboarded;
+  // Only accounts created with the old shared default password are forced through here.
+  const isFirstLogin = Boolean(user?.mustChangePassword);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (newPassword.length < 6) {
-      toast.error('Password must be at least 6 characters.');
+    if (newPassword.length < 8) {
+      toast.error('Password must be at least 8 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -30,17 +31,18 @@ const ChangePassword = () => {
 
     setSubmitting(true);
     try {
-      await axios.put('/auth/change-password', {
+      const { data } = await axios.put('/auth/change-password', {
         currentPassword,
         newPassword
       });
-      
+
       toast.success('Password updated successfully!');
-      
+      if (updateUser) updateUser({ mustChangePassword: false, token: data.token });
+
       setTimeout(() => {
         if (isFirstLogin) {
-          // Update local storage user details to flag we completed change-password (or just navigate to onboard)
-          navigate('/student/onboard');
+          // StudentApp sends the student on to onboarding if it isn't complete yet.
+          navigate('/student');
         } else {
           // Go back to profile / dashboard
           if (user?.role === 'coordinator') navigate('/coordinator');
@@ -57,7 +59,6 @@ const ChangePassword = () => {
 
   return (
     <div className="min-h-screen bg-[#09090b] flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 font-sans selection:bg-primary-500/20 selection:text-primary-300 relative overflow-hidden">
-      <Toaster position="top-right" />
       {/* Decorative Glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-primary-500/5 blur-[120px] rounded-full pointer-events-none"></div>
 
@@ -69,8 +70,8 @@ const ChangePassword = () => {
           {isFirstLogin ? 'Update Temporary Password' : 'Change Password'}
         </h2>
         <p className="text-sm text-zinc-400 mt-2">
-          {isFirstLogin 
-            ? 'For security, please update your temporary password before onboarding.' 
+          {isFirstLogin
+            ? 'For security, please replace the temporary password your account was created with.'
             : 'Update your login password below'}
         </p>
       </div>
@@ -81,7 +82,7 @@ const ChangePassword = () => {
             <div className="bg-amber-500/10 border border-amber-500/20 text-amber-400 p-4 rounded-lg flex items-start gap-3 text-xs leading-relaxed font-sans">
               <ShieldAlert size={16} className="shrink-0 mt-0.5" />
               <div>
-                <span className="font-semibold text-zinc-200">First-time login detected.</span> Institutional security policy requires changing the default password (`student123`) before entering the student workspace.
+                <span className="font-semibold text-zinc-200">First-time login detected.</span> Your account was created with a shared temporary password. Choose a personal password before continuing.
               </div>
             </div>
           )}
@@ -93,7 +94,7 @@ const ChangePassword = () => {
                 id="current-password"
                 type="password"
                 required
-                placeholder={isFirstLogin ? "Default is student123" : "Enter current password"}
+                placeholder={isFirstLogin ? "Temporary password" : "Enter current password"}
                 value={currentPassword}
                 onChange={e => setCurrentPassword(e.target.value)}
                 className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-100 placeholder-zinc-650 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-colors font-mono"
@@ -106,7 +107,7 @@ const ChangePassword = () => {
                 id="new-password"
                 type="password"
                 required
-                placeholder="Minimum 6 characters"
+                placeholder="Minimum 8 characters"
                 value={newPassword}
                 onChange={e => setNewPassword(e.target.value)}
                 className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition-colors font-mono"
@@ -140,7 +141,7 @@ const ChangePassword = () => {
 
           {!isFirstLogin && (
             <div className="border-t border-zinc-800/80 pt-4 text-center">
-              <button 
+              <button
                 onClick={() => navigate(-1)}
                 className="text-xs font-semibold text-zinc-400 hover:text-zinc-200 transition-colors"
               >

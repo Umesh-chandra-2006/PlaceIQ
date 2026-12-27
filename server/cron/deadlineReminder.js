@@ -81,7 +81,7 @@ const setupDeadlineReminders = () => {
     } catch (error) {
       console.error("Cron Error (Deadline Reminder):", error);
     }
-  });
+  }, { timezone: "Asia/Kolkata" });
 };
 
 module.exports = setupDeadlineReminders;

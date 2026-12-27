@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import axios from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { 
-  LayoutDashboard, Briefcase, Users, Megaphone, BarChart3, 
+  LayoutDashboard, Briefcase, Users, Megaphone, BarChart3, CreditCard, 
   LogOut, CheckCircle, User, Sliders, Shield, Menu, X, Building, Bell,
   PanelLeftClose, PanelLeftOpen, Sun, Moon, FileText
 } from 'lucide-react';
@@ -112,11 +112,9 @@ const Sidebar = ({ variant }) => {
       { name: 'Student Directory', path: '/coordinator/students', icon: Users },
       { name: 'Companies CRM', path: '/coordinator/companies', icon: Building },
       { name: 'Announcements', path: '/coordinator/announcements', icon: Megaphone },
+      { name: 'Analytics & Reports', path: '/coordinator/analytics', icon: BarChart3 },
       { name: 'My Profile', path: '/coordinator/profile', icon: User },
     ];
-    if (user?.subRole === 'coordinator_paid') {
-      navLinks.push({ name: 'Analytics', path: '/coordinator/analytics', icon: BarChart3 });
-    }
   } else if (role === 'admin') {
     title = "PlaceIQ Admin";
     profilePath = "/admin/profile";
@@ -124,6 +122,7 @@ const Sidebar = ({ variant }) => {
       { name: 'Overview', path: '/admin', icon: LayoutDashboard, exact: true },
       { name: 'College Settings', path: '/admin/settings', icon: Sliders },
       { name: 'Coordinators', path: '/admin/coordinators', icon: Users },
+      { name: 'Plan & Billing', path: '/admin/billing', icon: CreditCard },
       { name: 'My Profile', path: '/admin/profile', icon: User },
     ];
   } else if (role === 'superadmin') {
@@ -273,7 +272,7 @@ const Sidebar = ({ variant }) => {
                 <span className="text-[10px] font-mono text-zinc-500 truncate" title={user?.email}>{user?.email}</span>
                 {user?.role !== 'student' && (
                   <span className="text-[9px] font-mono text-indigo-400 mt-1 uppercase tracking-widest">
-                    {user?.role === 'superadmin' ? 'superadmin' : user?.subRole ? user?.subRole.replace('_', ' ') : user?.role}
+                    {user?.role}
                   </span>
                 )}
               </div>

@@ -94,10 +94,22 @@ const SuperAdminPanel = ({
               onChange={e => setNewCollege({ ...newCollege, licenceStatus: e.target.value })}
               className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded text-sm text-zinc-300 focus:outline-none focus:border-zinc-700 font-sans"
             >
-              <option value="free">Free Tier (Limit 5 active jobs)</option>
-              <option value="paid">Pro Tier (Unlimited & Analytics)</option>
+              <option value="free">Free (5 active jobs)</option>
+              <option value="paid">Paid or pilot (all features)</option>
             </select>
           </div>
+          {newCollege.licenceStatus === 'paid' && (
+            <div>
+              <label htmlFor="licence-expiry" className="block text-xs font-medium font-mono uppercase text-zinc-400 tracking-wider mb-1.5">Licence Valid Until</label>
+              <input
+                id="licence-expiry"
+                type="date" required
+                value={newCollege.licenceExpiresAt}
+                onChange={e => setNewCollege({ ...newCollege, licenceExpiresAt: e.target.value })}
+                className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded text-sm text-zinc-100 focus:outline-none focus:border-zinc-700"
+              />
+            </div>
+          )}
           <div>
             <label htmlFor="ai-review-quota" className="block text-xs font-medium font-mono uppercase text-zinc-400 tracking-wider mb-1.5">AI Review Quota (Monthly)</label>
             <input 

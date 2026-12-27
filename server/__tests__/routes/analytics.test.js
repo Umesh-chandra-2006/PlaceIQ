@@ -19,6 +19,7 @@ jest.mock("../../middleware/auth", () => ({
 const analyticsRouter = require("../../routes/analytics");
 const dbHelper = require("../../test-helpers/dbHelper");
 const User = require("../../models/User");
+const College = require("../../models/College");
 const Job = require("../../models/Job");
 const Application = require("../../models/Application");
 const cacheMiddleware = require("../../middleware/cache");
@@ -40,6 +41,7 @@ describe("Analytics Routes Integration Tests", () => {
     await dbHelper.clear();
     cacheMiddleware.clearCache(); // clear memory cache entirely
     mockUser.role = "coordinator"; // Reset role
+    await College.create({ _id: mockUser.collegeId, name: "Test", emailDomain: "test.edu", licenceStatus: "paid" });
   });
 
   it("should forbid student access to summary endpoint", async () => {

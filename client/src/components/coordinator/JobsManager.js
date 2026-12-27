@@ -2,13 +2,16 @@ import React, { useState, useEffect } from 'react';
 import axios from '../../api/axios';
 import JobDetailsDrawer from '../shared/JobDetailsDrawer';
 import Pagination from '../shared/Pagination';
-import { Plus, Search, Trash2, Eye, EyeOff } from 'lucide-react';
+import { Plus, Search, Trash2, Eye, EyeOff, Send } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { hasFeature } from '../../utils/licence';
 
 const JobsManager = () => {
   const { user } = useAuth();
-  const isPaid = user?.subRole === 'coordinator_paid';
+  const canImport = hasFeature(user, 'jobScraping');
+  const canBroadcast = hasFeature(user, 'whatsapp');
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -30,7 +33,17 @@ const JobsManager = () => {
       await axios.put(`/jobs/${jobId}`, { status: newStatus });
       setJobs(jobs.map(j => j._id === jobId ? { ...j, status: newStatus } : j));
     } catch (error) {
-      alert("Failed to toggle status");
+      toast.error(error.response?.data?.error || "Failed to change the job's status.");
+    }
+  };
+
+  const broadcastJob = async (job) => {
+    if (!window.confirm(`Send a WhatsApp alert for ${job.company} – ${job.title} to all eligible students?`)) return;
+    try {
+      const { data } = await axios.post(`/jobs/${job._id}/broadcast`);
+      toast.success(data.message);
+    } catch (error) {
+      toast.error(error.response?.data?.error || "Failed to send the broadcast.");
     }
   };
 
@@ -40,7 +53,7 @@ const JobsManager = () => {
       await axios.delete(`/jobs/${jobId}`);
       setJobs(jobs.filter(j => j._id !== jobId));
     } catch (error) {
-      alert("Failed to delete job");
+      toast.error("Failed to delete job");
     }
   };
 
@@ -100,20 +113,20 @@ const JobsManager = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
         <button 
           onClick={() => {
-            if (!isPaid) {
-              alert("Upgrade to Pro plan to access AI-powered job scraping!");
+            if (!canImport) {
+              toast.error("Importing jobs from a link is part of the paid plan.");
               return;
             }
             setShowScrapeModal(true);
           }}
           className={`px-4 py-2 text-sm font-medium rounded transition-colors shadow-lg ${
-            isPaid 
+            canImport 
               ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-500/20' 
               : 'bg-zinc-800 text-zinc-550 border border-zinc-700 cursor-not-allowed opacity-60'
           }`}
-          title={isPaid ? "Scrape external jobs via AI" : "AI scraping requires Pro license upgrade"}
+          title={canImport ? "Fill in a job from its web page" : "Part of the paid plan"}
         >
-          Scrape External Job {!isPaid && "🔒"}
+          Import Job from Link {!canImport && "🔒"}
         </button>
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500" size={14} />
@@ -183,6 +196,15 @@ const JobsManager = () => {
                     >
                       {job.status === 'active' ? <EyeOff size={15} /> : <Eye size={15} />}
                     </button>
+                    {canBroadcast && job.status === 'active' && (
+                      <button 
+                        onClick={() => broadcastJob(job)}
+                        title="Send WhatsApp alert to eligible students"
+                        className="p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 rounded transition-colors"
+                      >
+                        <Send size={15} />
+                      </button>
+                    )}
                     <button 
                       onClick={() => deleteJob(job._id)}
                       title="Delete Job"
@@ -219,7 +241,7 @@ const JobsManager = () => {
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-zinc-950 border border-zinc-800 rounded-xl max-w-lg w-full overflow-hidden shadow-2xl">
             <div className="px-6 py-4 border-b border-zinc-800 flex justify-between items-center bg-zinc-900/50">
-              <h2 className="font-semibold text-lg text-zinc-100">Scrape Job via AI</h2>
+              <h2 className="font-semibold text-lg text-zinc-100">Import Job from Link</h2>
               <button onClick={() => { setShowScrapeModal(false); setScrapedData(null); setScrapeUrl(''); }} className="text-zinc-500 hover:text-zinc-300">
                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
               </button>
@@ -246,7 +268,7 @@ const JobsManager = () => {
                         const { data } = await axios.post('/jobs/scrape', { url: scrapeUrl });
                         setScrapedData({ ...data, eligibility_description: data.eligibility?.description || '', status: 'active' });
                       } catch (error) {
-                        alert("Scraping failed: " + (error.response?.data?.error || error.message));
+                        toast.error("Scraping failed: " + (error.response?.data?.error || error.message));
                       } finally {
                         setScraping(false);
                       }
@@ -424,7 +446,7 @@ const JobsManager = () => {
                             setTotalJobs(Array.isArray(data) ? data.length : 0);
                           }
                         } catch (err) {
-                          alert('Failed to publish: ' + (err.response?.data?.error || err.message));
+                          toast.error('Failed to publish: ' + (err.response?.data?.error || err.message));
                         } finally {
                           setScraping(false);
                         }

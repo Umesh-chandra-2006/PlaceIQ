@@ -7,7 +7,7 @@
   ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
   ![MongoDB](https://img.shields.io/badge/MongoDB-6.0-47A248?logo=mongodb&logoColor=white)
   ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)
-  ![Tests](https://img.shields.io/badge/Tests-22%20passing-brightgreen)
+  ![Tests](https://img.shields.io/badge/Tests-155%20passing-brightgreen)
   ![License](https://img.shields.io/badge/License-MIT-blue)
 </div>
 
@@ -42,7 +42,9 @@ An ultra-minimalist, distraction-free environment for students to focus on their
 - **Server-side onboarding enforcement** via middleware
 - **Optimistic concurrency control** on application stage transitions
 - **Audit logging** on all mutations with 90-day TTL
-- **Forced password change** on first student login
+- **Invite-link activation** for every account (no shared default passwords)
+- **Coordinator-verified academic records** that students can't edit after onboarding
+- **NAAC 5.2.1 / NIRF placement reports** exported as Excel-ready CSV
 
 ---
 
@@ -55,13 +57,13 @@ graph TD
     CA_Active -->|Provisions Coordinator & returns Setup Link| CO[Coordinator]
     CO -->|Visits link & sets password| CO_Active[Active Coordinator]
     CO_Active -->|Creates Cohort & adds Students| ST[Student]
-    ST -->|Logs in → Forced password change → Onboarding| ST_Active[Active Student]
+    ST -->|Opens emailed invite link & sets password → Onboarding| ST_Active[Active Student]
 ```
 
 1. **Super Admin** logs in via seeded credentials, provisions colleges and their admins.
 2. **College Admin** activates via setup link, configures departments and CGPA scale.
 3. **Coordinator** activates via setup link, manages jobs, batches, and students.
-4. **Student** logs in with default credentials → forced to change password → completes profile onboarding → gains full access.
+4. **Student** receives an activation link at their college email → sets their own password → completes onboarding (academic details imported by the coordinator are pre-filled and locked) → gains full access.
 
 ---
 
@@ -98,12 +100,11 @@ PORT=5001
 NODE_ENV=development
 MONGODB_URI=your_mongodb_connection_string
 JWT_SECRET=your_strong_random_secret_min_32_chars
-JWT_EXPIRES_IN=7d
 CLIENT_URL=http://localhost:3000
 
 # Seed Script Credentials
-SEED_ADMIN_EMAIL=admin@gmail.com
-SEED_ADMIN_PASSWORD=password123
+SEED_ADMIN_EMAIL=you@yourdomain.com
+SEED_ADMIN_PASSWORD=choose_your_own
 
 # Cloudinary (required for file uploads)
 CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -117,8 +118,13 @@ GEMINI_API_KEY=your_gemini_key
 TWILIO_SID=your_twilio_sid
 TWILIO_AUTH=your_twilio_auth
 TWILIO_WHATSAPP_FROM=+14155238886
-EMAIL_USER=your_email@domain.com
-EMAIL_PASS=your_app_password
+# Email: required in production for invites and password resets.
+# Any SMTP provider works (Amazon SES, Resend, Postmark...). See server/.env.example.
+SMTP_HOST=email-smtp.ap-south-1.amazonaws.com
+SMTP_PORT=587
+SMTP_USER=your_smtp_user
+SMTP_PASS=your_smtp_password
+EMAIL_FROM="PlaceIQ <noreply@yourdomain.com>"
 ```
 
 Create a `.env` file in the `/client` directory:
@@ -131,7 +137,8 @@ REACT_APP_API_URL=http://localhost:5001/api
 # Install all dependencies (root, client, server)
 npm run install-all
 
-# Reset database & seed the Super Admin
+# Create the first Super Admin from SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD.
+# Existing data is never touched.
 npm run seed
 ```
 
@@ -142,9 +149,8 @@ npm run dev
 - **Frontend:** `http://localhost:3000`
 - **Backend API:** `http://localhost:5001`
 
-### Seeded Super Admin Credentials
-- **Email:** `admin@gmail.com`
-- **Password:** `password123`
+### First login
+Sign in with the `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` you chose. To wipe a **development** database first, run `npm run seed -- --reset` in `server/`; it asks you to type the database name and refuses to run in production.
 
 *(All subsequent accounts must be provisioned through the platform's hierarchical flow)*
 
@@ -173,7 +179,7 @@ placeiq/
 │   ├── routes/                     # 11 route files, 65 endpoints
 │   ├── services/                   # ATS, scraper, email, broadcast, Cloudinary storage
 │   ├── scripts/                    # seedAdmin.js, dropDb.js (with safeguards)
-│   └── __tests__/                  # Jest test suites (22 tests)
+│   └── __tests__/                  # Jest test suites (155 tests, 18 suites)
 │
 ├── scraper-service/                # Python FastAPI Microservice
 │   ├── main.py                     # FastAPI server with /health endpoint
@@ -195,15 +201,19 @@ placeiq/
 cd server && npm test
 ```
 
-| Suite | Tests | Coverage |
-|---|---|---|
-| Auth routes | 5 | Login, setup, password flows |
-| Applications routes | 4 | Apply, stage transitions, concurrency |
-| Auth middleware | 4 | JWT verification, role guards |
-| Storage service | 3 | Cloudinary upload, file validation |
-| ATS service | 3 | Scoring, synonym matching |
-| Role middleware | 3 | RBAC enforcement |
-| **Total** | **22** | All passing ✅ |
+| Suite | Coverage |
+|---|---|
+| Auth routes | Login, setup, password flows |
+| Applications routes | Apply, stage transitions, concurrency |
+| Admin / batches / jobs / students routes | Provisioning, RBAC, CRUD, imports |
+| Analytics routes | Aggregation pipelines, tenant scoping |
+| Auth & role middleware | JWT verification, role guards, pagination |
+| Security | NoSQL-injection & secret-leakage regression, rate limiting |
+| Provisioning & academics | CSV import, invite activation, academic-record lock, audit trail |
+| Placement reports | Salary parsing, NAAC 5.2.1 rows, NIRF aggregates |
+| Email | HTML escaping, unconfigured-provider handling |
+| Storage & ATS services | Cloudinary upload, file validation, scoring |
+| **Total** | **155 tests across 18 suites — all passing ✅** |
 
 ---
 

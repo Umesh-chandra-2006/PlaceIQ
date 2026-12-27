@@ -4,9 +4,9 @@ import { BlobProvider } from '@react-pdf/renderer';
 import JakesTemplate from './JakesTemplate';
 import AtsScoreWidget from './AtsScoreWidget';
 import { templates } from './Templates';
-import { 
-  FileText, Play, Save, RefreshCw, AlertTriangle, 
-  Plus, Trash2, 
+import {
+  FileText, Play, Save, RefreshCw, AlertTriangle,
+  Plus, Trash2,
   GraduationCap, Code, FileSignature, Sparkles,
   ZoomIn, ZoomOut, Maximize, Download,
   Upload, X, Check, Info
@@ -27,11 +27,11 @@ const convertToStandardJsonResume = (data) => {
       email: data.personal?.email || "",
       phone: data.personal?.phone || "",
       url: "",
-      summary: "Motivated student eager to contribute to software development and engineering teams.",
+      summary: "",
       location: {
         address: "",
         postalCode: "",
-        city: data.personal?.location || "India",
+        city: data.personal?.location || "",
         countryCode: "IN",
         region: ""
       },
@@ -79,17 +79,17 @@ const convertToStandardJsonResume = (data) => {
     skills: [
       {
         name: "Languages",
-        level: "Expert",
+        level: "",
         keywords: data.skills?.languages ? data.skills.languages.split(",").map(s => s.trim()) : []
       },
       {
         name: "Frameworks",
-        level: "Intermediate",
+        level: "",
         keywords: data.skills?.frameworks ? data.skills.frameworks.split(",").map(s => s.trim()) : []
       },
       {
         name: "Tools",
-        level: "Intermediate",
+        level: "",
         keywords: data.skills?.tools ? data.skills.tools.split(",").map(s => s.trim()) : []
       }
     ]
@@ -107,11 +107,11 @@ const ResumeBuilder = () => {
   const [codePdfUrl, setCodePdfUrl] = useState(null);
   const [codeFallback, setCodeFallback] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
-  
+
   // PDF preview states
   const [zoomScale, setZoomScale] = useState(1.0);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  
+
   // Auto-save states
   const [saveStatus, setSaveStatus] = useState('Saved'); // 'Saved', 'Saving...', 'Unsaved Changes'
   const [lastSavedTime, setLastSavedTime] = useState(null);
@@ -150,7 +150,7 @@ const ResumeBuilder = () => {
 
         const { data: sourceData } = await axios.get('/students/resume/source');
         setLatexSource(sourceData.latexSource);
-        
+
         // Compile initial LaTeX preview in background
         if (sourceData.latexSource) {
           compileLatexCode(sourceData.latexSource);
@@ -160,7 +160,7 @@ const ResumeBuilder = () => {
       }
     };
     loadData();
-    
+
     return () => {
       if (codePdfUrl) URL.revokeObjectURL(codePdfUrl);
     };
@@ -170,13 +170,13 @@ const ResumeBuilder = () => {
   // Debounced auto-save hook for structural JSON resume data changes
   useEffect(() => {
     if (!resumeData) return;
-    
+
     setSaveStatus('Saving...');
-    
+
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
     }
-    
+
     autoSaveTimerRef.current = setTimeout(async () => {
       try {
         await axios.post('/students/resume/data', { resumeData });
@@ -187,7 +187,7 @@ const ResumeBuilder = () => {
         setSaveStatus('Unsaved Changes');
       }
     }, 2500); // 2.5s debounce timer
-    
+
     return () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     };
@@ -204,7 +204,7 @@ const ResumeBuilder = () => {
       setSaveIndicatorText('Unsaved changes');
       return;
     }
-    
+
     if (!lastSavedTime) {
       setSaveIndicatorText('All changes saved');
       return;
@@ -220,7 +220,7 @@ const ResumeBuilder = () => {
         setSaveIndicatorText(`Saved at ${lastSavedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
       }
     };
-    
+
     updateText();
     const interval = setInterval(updateText, 5000);
     return () => clearInterval(interval);
@@ -449,8 +449,8 @@ const ResumeBuilder = () => {
     reader.onload = (event) => {
       try {
         const importedData = JSON.parse(event.target.result);
-        const normalized = isStandardJsonResume(importedData) 
-          ? importedData 
+        const normalized = isStandardJsonResume(importedData)
+          ? importedData
           : convertToStandardJsonResume(importedData);
         setResumeData(normalized);
         toast.success("JSON Resume imported and normalized successfully!");
@@ -496,7 +496,7 @@ const ResumeBuilder = () => {
     if (!sourceCode) return;
     setCompilingCode(true);
     try {
-      const response = await axios.post('/students/resume/compile', 
+      const response = await axios.post('/students/resume/compile',
         { latexSource: sourceCode },
         { responseType: 'blob' }
       );
@@ -505,7 +505,7 @@ const ResumeBuilder = () => {
 
       const blob = new Blob([response.data], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
-      
+
       if (codePdfUrl) URL.revokeObjectURL(codePdfUrl);
       setCodePdfUrl(url);
     } catch (err) {
@@ -520,20 +520,21 @@ const ResumeBuilder = () => {
     if (!blob) return;
     setSaving(true);
     try {
-      const reader = new FileReader();
-      reader.readAsDataURL(blob);
-      reader.onloadend = async () => {
-        const base64data = reader.result.split(',')[1];
-        await axios.post('/students/resume/data', {
-          resumeData,
-          pdfBase64: base64data
-        });
-        toast.success("Resume saved and published to profile!");
-        setSaveStatus('Auto-saved');
-        setLastSavedTime(new Date());
-      };
+      const base64data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      await axios.post('/students/resume/data', {
+        resumeData,
+        pdfBase64: base64data
+      });
+      toast.success("Resume saved and published to profile!");
+      setSaveStatus('Auto-saved');
+      setLastSavedTime(new Date());
     } catch (err) {
-      toast.error("Failed to save resume.");
+      toast.error(err.response?.data?.error || "Failed to save resume.");
     } finally {
       setSaving(false);
     }
@@ -547,7 +548,7 @@ const ResumeBuilder = () => {
       toast.success("LaTeX source code and PDF published!");
       if (codePdfUrl) compileLatexCode();
     } catch (err) {
-      toast.error("Failed to save LaTeX resume.");
+      toast.error(err.response?.data?.error || "Failed to save LaTeX resume.", { duration: 8000 });
     } finally {
       setSaving(false);
     }
@@ -595,16 +596,16 @@ const ResumeBuilder = () => {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-[10px] text-zinc-400 mb-1">Full Name</label>
-          <input 
-            value={resumeData.basics?.name || ''} 
+          <input
+            value={resumeData.basics?.name || ''}
             onChange={e => updatePersonal('name', e.target.value)}
             className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
           />
         </div>
         <div>
           <label className="block text-[10px] text-zinc-400 mb-1">Email</label>
-          <input 
-            value={resumeData.basics?.email || ''} 
+          <input
+            value={resumeData.basics?.email || ''}
             onChange={e => updatePersonal('email', e.target.value)}
             className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
           />
@@ -613,16 +614,16 @@ const ResumeBuilder = () => {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-[10px] text-zinc-400 mb-1">Phone Number</label>
-          <input 
-            value={resumeData.basics?.phone || ''} 
+          <input
+            value={resumeData.basics?.phone || ''}
             onChange={e => updatePersonal('phone', e.target.value)}
             className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
           />
         </div>
         <div>
           <label className="block text-[10px] text-zinc-400 mb-1">Location</label>
-          <input 
-            value={resumeData.basics?.location?.city || ''} 
+          <input
+            value={resumeData.basics?.location?.city || ''}
             onChange={e => updatePersonal('location', e.target.value)}
             className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
             placeholder="City, India"
@@ -632,8 +633,8 @@ const ResumeBuilder = () => {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-[10px] text-zinc-400 mb-1">LinkedIn URL</label>
-          <input 
-            value={resumeData.basics?.profiles?.find(p => p.network?.toLowerCase() === 'linkedin')?.url || ''} 
+          <input
+            value={resumeData.basics?.profiles?.find(p => p.network?.toLowerCase() === 'linkedin')?.url || ''}
             onChange={e => updatePersonal('linkedin', e.target.value)}
             className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
             placeholder="linkedin.com/in/..."
@@ -641,8 +642,8 @@ const ResumeBuilder = () => {
         </div>
         <div>
           <label className="block text-[10px] text-zinc-400 mb-1">GitHub URL</label>
-          <input 
-            value={resumeData.basics?.profiles?.find(p => p.network?.toLowerCase() === 'github')?.url || ''} 
+          <input
+            value={resumeData.basics?.profiles?.find(p => p.network?.toLowerCase() === 'github')?.url || ''}
             onChange={e => updatePersonal('github', e.target.value)}
             className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
             placeholder="github.com/..."
@@ -667,16 +668,16 @@ const ResumeBuilder = () => {
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2">
               <label className="block text-[10px] text-zinc-400 mb-1">Institution</label>
-              <input 
-                value={edu.institution || ''} 
+              <input
+                value={edu.institution || ''}
                 onChange={e => updateEducation(idx, 'institution', e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
               />
             </div>
             <div>
               <label className="block text-[10px] text-zinc-400 mb-1">Degree</label>
-              <input 
-                value={edu.studyType || edu.degree || ''} 
+              <input
+                value={edu.studyType || edu.degree || ''}
                 onChange={e => updateEducation(idx, 'degree', e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
                 placeholder="B.Tech, High School"
@@ -684,8 +685,8 @@ const ResumeBuilder = () => {
             </div>
             <div>
               <label className="block text-[10px] text-zinc-400 mb-1">Field of Study</label>
-              <input 
-                value={edu.area || edu.field || ''} 
+              <input
+                value={edu.area || edu.field || ''}
                 onChange={e => updateEducation(idx, 'field', e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
                 placeholder="CSE, Science"
@@ -693,8 +694,8 @@ const ResumeBuilder = () => {
             </div>
             <div>
               <label className="block text-[10px] text-zinc-400 mb-1">CGPA / Grade</label>
-              <input 
-                value={edu.score || edu.cgpa || ''} 
+              <input
+                value={edu.score || edu.cgpa || ''}
                 onChange={e => updateEducation(idx, 'cgpa', e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
               />
@@ -702,8 +703,8 @@ const ResumeBuilder = () => {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[9px] text-zinc-500 mb-1">Start Date</label>
-                <input 
-                  value={edu.startDate || ''} 
+                <input
+                  value={edu.startDate || ''}
                   onChange={e => updateEducation(idx, 'startDate', e.target.value)}
                   className="w-full px-2.5 py-1 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none"
                   placeholder="Aug 2022"
@@ -711,8 +712,8 @@ const ResumeBuilder = () => {
               </div>
               <div>
                 <label className="block text-[9px] text-zinc-500 mb-1">End Date</label>
-                <input 
-                  value={edu.endDate || ''} 
+                <input
+                  value={edu.endDate || ''}
                   onChange={e => updateEducation(idx, 'endDate', e.target.value)}
                   className="w-full px-2.5 py-1 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none"
                   placeholder="May 2026"
@@ -746,16 +747,16 @@ const ResumeBuilder = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[10px] text-zinc-400 mb-1">Company</label>
-              <input 
-                value={exp.name || exp.company || ''} 
+              <input
+                value={exp.name || exp.company || ''}
                 onChange={e => updateExperience(idx, 'company', e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
               />
             </div>
             <div>
               <label className="block text-[10px] text-zinc-400 mb-1">Role</label>
-              <input 
-                value={exp.position || exp.role || ''} 
+              <input
+                value={exp.position || exp.role || ''}
                 onChange={e => updateExperience(idx, 'role', e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
               />
@@ -763,8 +764,8 @@ const ResumeBuilder = () => {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[9px] text-zinc-500 mb-1">Start Date</label>
-                <input 
-                  value={exp.startDate || ''} 
+                <input
+                  value={exp.startDate || ''}
                   onChange={e => updateExperience(idx, 'startDate', e.target.value)}
                   className="w-full px-2.5 py-1 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none"
                   placeholder="May 2025"
@@ -772,8 +773,8 @@ const ResumeBuilder = () => {
               </div>
               <div>
                 <label className="block text-[9px] text-zinc-500 mb-1">End Date</label>
-                <input 
-                  value={exp.endDate || ''} 
+                <input
+                  value={exp.endDate || ''}
                   onChange={e => updateExperience(idx, 'endDate', e.target.value)}
                   className="w-full px-2.5 py-1 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none"
                   placeholder="July 2025"
@@ -781,15 +782,15 @@ const ResumeBuilder = () => {
               </div>
             </div>
           </div>
-          
+
           {/* Bullet Points */}
           <div className="space-y-1.5 pt-1">
             <label className="block text-[10px] font-mono uppercase text-zinc-555">Description Bullets</label>
             {(exp.highlights || exp.bullets || []).map((b, bIdx) => (
               <div key={bIdx} className="flex gap-2 items-center">
                 <span className="text-zinc-650 text-xs shrink-0 select-none">•</span>
-                <input 
-                  value={b} 
+                <input
+                  value={b}
                   onChange={e => updateExperienceBullet(idx, bIdx, e.target.value)}
                   className="flex-1 px-2.5 py-1 bg-zinc-950 border border-zinc-850 rounded text-xs focus:outline-none"
                   placeholder="Action-verb bullet describing accomplishment..."
@@ -836,16 +837,16 @@ const ResumeBuilder = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[10px] text-zinc-400 mb-1">Project Name</label>
-              <input 
-                value={proj.name || ''} 
+              <input
+                value={proj.name || ''}
                 onChange={e => updateProject(idx, 'name', e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
               />
             </div>
             <div>
               <label className="block text-[10px] text-zinc-400 mb-1">Technologies Used</label>
-              <input 
-                value={Array.isArray(proj.keywords) ? proj.keywords.join(', ') : (proj.technologies || '')} 
+              <input
+                value={Array.isArray(proj.keywords) ? proj.keywords.join(', ') : (proj.technologies || '')}
                 onChange={e => updateProject(idx, 'technologies', e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none focus:border-zinc-700"
                 placeholder="React, Express, Git"
@@ -854,8 +855,8 @@ const ResumeBuilder = () => {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[9px] text-zinc-500 mb-1">Start Date</label>
-                <input 
-                  value={proj.startDate || ''} 
+                <input
+                  value={proj.startDate || ''}
                   onChange={e => updateProject(idx, 'startDate', e.target.value)}
                   className="w-full px-2.5 py-1 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none"
                   placeholder="Jan 2026"
@@ -863,8 +864,8 @@ const ResumeBuilder = () => {
               </div>
               <div>
                 <label className="block text-[9px] text-zinc-500 mb-1">End Date</label>
-                <input 
-                  value={proj.endDate || ''} 
+                <input
+                  value={proj.endDate || ''}
                   onChange={e => updateProject(idx, 'endDate', e.target.value)}
                   className="w-full px-2.5 py-1 bg-zinc-900 border border-zinc-850 rounded text-xs focus:outline-none"
                   placeholder="Present"
@@ -872,15 +873,15 @@ const ResumeBuilder = () => {
               </div>
             </div>
           </div>
-          
+
           {/* Project Bullets */}
           <div className="space-y-1.5 pt-1">
             <label className="block text-[10px] font-mono uppercase text-zinc-555">Accomplishment Bullets</label>
             {(proj.highlights || proj.bullets || []).map((b, bIdx) => (
               <div key={bIdx} className="flex gap-2 items-center">
                 <span className="text-zinc-650 text-xs shrink-0 select-none">•</span>
-                <input 
-                  value={b} 
+                <input
+                  value={b}
                   onChange={e => updateProjectBullet(idx, bIdx, e.target.value)}
                   className="flex-1 px-2.5 py-1 bg-zinc-950 border border-zinc-850 rounded text-xs focus:outline-none"
                   placeholder="Description of task accomplished..."
@@ -924,8 +925,8 @@ const ResumeBuilder = () => {
         <div className="bg-zinc-900/60 p-4 border border-zinc-850 rounded-xl space-y-4">
           <div>
             <label className="block text-[10px] text-zinc-400 mb-1.5 uppercase font-mono tracking-wider">Programming Languages</label>
-            <input 
-              value={getSkillKeywords('languages') || resumeData.skills?.languages || ''} 
+            <input
+              value={getSkillKeywords('languages') || resumeData.skills?.languages || ''}
               onChange={e => updateSkill('languages', e.target.value)}
               className="w-full px-3 py-2 bg-zinc-900 border border-zinc-850 rounded-lg text-xs focus:outline-none focus:border-zinc-700"
               placeholder="JavaScript, Python, C++, SQL"
@@ -933,8 +934,8 @@ const ResumeBuilder = () => {
           </div>
           <div>
             <label className="block text-[10px] text-zinc-400 mb-1.5 uppercase font-mono tracking-wider">Libraries & Frameworks</label>
-            <input 
-              value={getSkillKeywords('frameworks') || resumeData.skills?.frameworks || ''} 
+            <input
+              value={getSkillKeywords('frameworks') || resumeData.skills?.frameworks || ''}
               onChange={e => updateSkill('frameworks', e.target.value)}
               className="w-full px-3 py-2 bg-zinc-900 border border-zinc-850 rounded-lg text-xs focus:outline-none focus:border-zinc-700"
               placeholder="React, Express, Node.js, TailwindCSS"
@@ -942,8 +943,8 @@ const ResumeBuilder = () => {
           </div>
           <div>
             <label className="block text-[10px] text-zinc-400 mb-1.5 uppercase font-mono tracking-wider">Tools & Platforms</label>
-            <input 
-              value={getSkillKeywords('tools') || resumeData.skills?.tools || ''} 
+            <input
+              value={getSkillKeywords('tools') || resumeData.skills?.tools || ''}
               onChange={e => updateSkill('tools', e.target.value)}
               className="w-full px-3 py-2 bg-zinc-900 border border-zinc-850 rounded-lg text-xs focus:outline-none focus:border-zinc-700"
               placeholder="Git, Docker, Postman, AWS, MongoDB"
@@ -1009,38 +1010,38 @@ const ResumeBuilder = () => {
   );
 
   const sectionsList = resumeData ? [
-    { 
-      id: 'personal', 
-      name: 'Contact Details', 
-      icon: FileSignature, 
-      completed: !!((resumeData.basics?.name || resumeData.personal?.name) && (resumeData.basics?.email || resumeData.personal?.email) && (resumeData.basics?.phone || resumeData.personal?.phone) && (resumeData.basics?.phone !== '+91 9876543210' && resumeData.personal?.phone !== '+91 9876543210')) 
+    {
+      id: 'personal',
+      name: 'Contact Details',
+      icon: FileSignature,
+      completed: !!((resumeData.basics?.name || resumeData.personal?.name) && (resumeData.basics?.email || resumeData.personal?.email) && (resumeData.basics?.phone || resumeData.personal?.phone) && (resumeData.basics?.phone !== '+91 9876543210' && resumeData.personal?.phone !== '+91 9876543210'))
     },
-    { 
-      id: 'education', 
-      name: 'Education History', 
-      icon: GraduationCap, 
-      completed: !!(resumeData.education?.length > 0 && resumeData.education[0]?.institution && resumeData.education[0]?.institution !== 'College Education') 
+    {
+      id: 'education',
+      name: 'Education History',
+      icon: GraduationCap,
+      completed: !!(resumeData.education?.length > 0 && resumeData.education[0]?.institution && resumeData.education[0]?.institution !== 'College Education')
     },
-    { 
-      id: 'experience', 
-      name: 'Work Experience', 
-      icon: FileText, 
-      completed: !!((resumeData.work || resumeData.experience)?.length > 0 && ((resumeData.work || resumeData.experience)[0]?.name || (resumeData.work || resumeData.experience)[0]?.company) && (resumeData.work || resumeData.experience)[0]?.name !== 'PlaceIQ Corp' && (resumeData.work || resumeData.experience)[0]?.company !== 'PlaceIQ Corp') 
+    {
+      id: 'experience',
+      name: 'Work Experience',
+      icon: FileText,
+      completed: !!((resumeData.work || resumeData.experience)?.length > 0 && ((resumeData.work || resumeData.experience)[0]?.name || (resumeData.work || resumeData.experience)[0]?.company) && (resumeData.work || resumeData.experience)[0]?.name !== 'PlaceIQ Corp' && (resumeData.work || resumeData.experience)[0]?.company !== 'PlaceIQ Corp')
     },
-    { 
-      id: 'projects', 
-      name: 'Academic Projects', 
-      icon: Code, 
-      completed: !!(resumeData.projects?.length > 0 && resumeData.projects[0]?.name && resumeData.projects[0]?.name !== 'PlaceIQ Placement Portal') 
+    {
+      id: 'projects',
+      name: 'Academic Projects',
+      icon: Code,
+      completed: !!(resumeData.projects?.length > 0 && resumeData.projects[0]?.name && resumeData.projects[0]?.name !== 'PlaceIQ Placement Portal')
     },
-    { 
-      id: 'skills', 
-      name: 'Skills Summary', 
-      icon: Save, 
+    {
+      id: 'skills',
+      name: 'Skills Summary',
+      icon: Save,
       completed: !!(
-        (Array.isArray(resumeData.skills) && resumeData.skills.length > 0) || 
+        (Array.isArray(resumeData.skills) && resumeData.skills.length > 0) ||
         (resumeData.skills?.languages && resumeData.skills?.languages !== 'JavaScript, Python, C++, SQL')
-      ) 
+      )
     },
     { id: 'templates', name: 'Choose Template', icon: Sparkles, completed: true },
     { id: 'ai-optimizer', name: 'AI Resume Optimizer', icon: Sparkles, completed: true }
@@ -1058,13 +1059,13 @@ const ResumeBuilder = () => {
 
   return (
     <div className="h-auto lg:h-[calc(100vh-7.5rem)] flex flex-col gap-4 text-zinc-100">
-      
+
       {/* ── Top Dashboard Header ── */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-zinc-950 via-zinc-900/30 to-zinc-950 p-5 border border-zinc-800 rounded-2xl shadow-2xl relative overflow-hidden">
         {/* Glow decoration */}
         <div className="absolute top-0 right-1/4 w-32 h-32 bg-primary-500/5 blur-3xl pointer-events-none rounded-full" />
         <div className="absolute bottom-0 left-1/3 w-24 h-24 bg-indigo-500/5 blur-2xl pointer-events-none rounded-full" />
-        
+
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-gradient-to-br from-primary-500/20 to-indigo-500/10 rounded-xl text-primary-400 border border-primary-500/20 shadow-lg shadow-primary-500/5">
             <FileSignature size={22} className="animate-pulse" />
@@ -1094,8 +1095,8 @@ const ResumeBuilder = () => {
           <button
             onClick={() => setActiveMode('form')}
             className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold transition-all duration-300 ${
-              activeMode === 'form' 
-                ? 'bg-gradient-to-r from-primary-600 to-indigo-600 text-white shadow-md shadow-primary-500/20 scale-[1.02]' 
+              activeMode === 'form'
+                ? 'bg-gradient-to-r from-primary-600 to-indigo-600 text-white shadow-md shadow-primary-500/20 scale-[1.02]'
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
@@ -1105,8 +1106,8 @@ const ResumeBuilder = () => {
           <button
             onClick={() => setActiveMode('code')}
             className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold transition-all duration-300 ${
-              activeMode === 'code' 
-                ? 'bg-gradient-to-r from-primary-600 to-indigo-600 text-white shadow-md shadow-primary-500/20 scale-[1.02]' 
+              activeMode === 'code'
+                ? 'bg-gradient-to-r from-primary-600 to-indigo-600 text-white shadow-md shadow-primary-500/20 scale-[1.02]'
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
@@ -1118,7 +1119,7 @@ const ResumeBuilder = () => {
 
       {/* ── Workspace Refined 3-Pane Layout ── */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-[3.2fr_4.8fr_4fr] gap-4 lg:overflow-hidden">
-        
+
         {/* Pane 1 (Left): Form Inputs / LaTeX Code Editor */}
         <div className="flex flex-col bg-zinc-950 border border-zinc-800/80 rounded-xl lg:overflow-y-auto shadow-xl lg:h-full">
           {activeMode === 'form' ? (
@@ -1153,11 +1154,11 @@ const ResumeBuilder = () => {
                 const Icon = sec.icon;
                 const isOpen = activeSection === sec.id;
                 return (
-                  <div 
-                    key={sec.id} 
+                  <div
+                    key={sec.id}
                     className={`border rounded-2xl transition-all duration-300 overflow-hidden ${
-                      isOpen 
-                        ? 'bg-zinc-950/80 border-primary-500/60 shadow-lg shadow-primary-500/5 ring-1 ring-primary-500/15' 
+                      isOpen
+                        ? 'bg-zinc-950/80 border-primary-500/60 shadow-lg shadow-primary-500/5 ring-1 ring-primary-500/15'
                         : 'bg-zinc-900/20 border-zinc-850/80 hover:border-zinc-800 hover:bg-zinc-900/40'
                     }`}
                   >
@@ -1168,8 +1169,8 @@ const ResumeBuilder = () => {
                     >
                       <div className="flex items-center gap-3">
                         <span className={`p-2 rounded-xl transition-all duration-300 ${
-                          isOpen 
-                            ? 'bg-gradient-to-br from-primary-500/25 to-indigo-500/10 text-primary-400 border border-primary-500/20 shadow-md shadow-primary-500/5' 
+                          isOpen
+                            ? 'bg-gradient-to-br from-primary-500/25 to-indigo-500/10 text-primary-400 border border-primary-500/20 shadow-md shadow-primary-500/5'
                             : 'bg-zinc-950/60 text-zinc-500 border border-zinc-850'
                         }`}>
                           <Icon size={15} />
@@ -1301,10 +1302,10 @@ const ResumeBuilder = () => {
                           1 Page Template
                         </span>
                         <span className="w-[1px] h-3.5 bg-zinc-850 mx-0.5" />
-                        
+
                         {/* Zoom Scale Controls */}
                         <div className="flex items-center gap-1 bg-zinc-950 p-0.5 border border-zinc-850 rounded-lg">
-                          <button 
+                          <button
                             onClick={() => setZoomScale(prev => Math.max(prev - 0.1, 0.6))}
                             disabled={zoomScale <= 0.6}
                             className="p-1 text-zinc-450 hover:text-zinc-200 disabled:opacity-40 rounded"
@@ -1313,7 +1314,7 @@ const ResumeBuilder = () => {
                             <ZoomOut size={12} />
                           </button>
                           <span className="text-[9px] font-mono px-1.5 text-zinc-400 select-none">{Math.round(zoomScale * 100)}%</span>
-                          <button 
+                          <button
                             onClick={() => setZoomScale(prev => Math.min(prev + 0.1, 1.5))}
                             disabled={zoomScale >= 1.5}
                             className="p-1 text-zinc-450 hover:text-zinc-200 disabled:opacity-40 rounded"
@@ -1333,7 +1334,7 @@ const ResumeBuilder = () => {
                         >
                           <Download size={13} />
                         </button>
-                        <button 
+                        <button
                           onClick={() => setIsFullscreen(prev => !prev)}
                           className={`p-1.5 border rounded-lg ${isFullscreen ? 'text-primary-400 bg-zinc-900 border-primary-500/20' : 'text-zinc-455 hover:text-zinc-200 bg-zinc-950 border-zinc-850'}`}
                           title={isFullscreen ? "Exit Fullscreen" : "Fullscreen Preview"}
@@ -1345,8 +1346,8 @@ const ResumeBuilder = () => {
 
                     {/* PDF object representation with zoom */}
                     <div className="flex-1 bg-zinc-900 overflow-auto relative p-4 flex justify-center items-start">
-                      <object 
-                        data={`${url}#toolbar=0&navpanes=0&view=FitH`} 
+                      <object
+                        data={`${url}#toolbar=0&navpanes=0&view=FitH`}
                         type="application/pdf"
                         className="border-0 shadow-2xl bg-zinc-950"
                         style={{
@@ -1405,8 +1406,8 @@ const ResumeBuilder = () => {
                           </div>
                         </div>
                         <div className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden relative flex justify-center items-start p-4">
-                          <object 
-                            data={`${url}#toolbar=0&navpanes=0&view=FitH`} 
+                          <object
+                            data={`${url}#toolbar=0&navpanes=0&view=FitH`}
                             type="application/pdf"
                             className="h-full w-4/5 border-0 bg-zinc-950 shadow-2xl"
                             aria-label="Fullscreen Resume Preview"
@@ -1445,8 +1446,8 @@ const ResumeBuilder = () => {
                   </div>
                 )}
                 {codePdfUrl ? (
-                  <object 
-                    data={`${codePdfUrl}#toolbar=0&navpanes=0&view=FitH`} 
+                  <object
+                    data={`${codePdfUrl}#toolbar=0&navpanes=0&view=FitH`}
                     type="application/pdf"
                     className="w-full h-full border-0 bg-zinc-900"
                     aria-label="LaTeX Code PDF Preview"
@@ -1472,7 +1473,7 @@ const ResumeBuilder = () => {
 
         {/* Pane 3 (Right): ATS scorecard + Template Selection & Styling Controls */}
         <div className="flex flex-col gap-4 lg:h-full lg:overflow-y-auto pr-1 pb-4">
-          
+
           {/* ATS Scorecard Widget */}
           <AtsScoreWidget resumeText={getResumeTextRepresentation()} />
 
@@ -1498,8 +1499,8 @@ const ResumeBuilder = () => {
                         toast.success(`Switched to ${tmpl.name}!`);
                       }}
                       className={`px-3 py-2 text-left rounded-lg border text-xs transition-all flex items-center gap-2 ${
-                        selectedTemplate === tmpl.id 
-                          ? 'bg-zinc-900 border-primary-500 text-primary-400 shadow-md shadow-primary-500/5 font-bold' 
+                        selectedTemplate === tmpl.id
+                          ? 'bg-zinc-900 border-primary-500 text-primary-400 shadow-md shadow-primary-500/5 font-bold'
                           : 'bg-zinc-950 border-zinc-850 text-zinc-400 hover:border-zinc-800 hover:text-zinc-200'
                       }`}
                     >
@@ -1513,7 +1514,7 @@ const ResumeBuilder = () => {
               {/* Spacing & Formatting controls */}
               <div className="space-y-3 pt-2.5 border-t border-zinc-850/60">
                 <label className="block text-[10px] font-mono uppercase tracking-widest text-zinc-500">Fine-tuning Styles</label>
-                
+
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div>
                     <label className="block text-[10px] text-zinc-450 mb-1">Font Size</label>
@@ -1529,7 +1530,7 @@ const ResumeBuilder = () => {
                       <option value="10.0">10.0 pt (Large)</option>
                     </select>
                   </div>
-                  
+
                   <div>
                     <label className="block text-[10px] text-zinc-450 mb-1">Page Margins</label>
                     <select
@@ -1620,7 +1621,7 @@ const ResumeBuilder = () => {
                 </button>
               </div>
             </div>
-            
+
             <div>
               <h3 className="font-bold text-zinc-300 mb-1">Lists & Bullet Points</h3>
               <div className="space-y-1 font-mono text-[11px]">
@@ -1660,7 +1661,7 @@ const ResumeBuilder = () => {
       {showDiffModal && optimizedDraft && (
         <div className="fixed inset-0 z-[10000] bg-zinc-950/90 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-5xl max-h-[85vh] flex flex-col shadow-2xl">
-            
+
             {/* Modal Header */}
             <div className="px-6 py-4 border-b border-zinc-850 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
@@ -1670,7 +1671,7 @@ const ResumeBuilder = () => {
                   <p className="text-[11px] text-zinc-500">Compare original content with Claude's tailored draft before applying.</p>
                 </div>
               </div>
-              <button 
+              <button
                 onClick={() => setShowDiffModal(false)}
                 className="text-zinc-500 hover:text-zinc-350 transition-colors"
               >
@@ -1680,7 +1681,7 @@ const ResumeBuilder = () => {
 
             {/* Modal Body */}
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              
+
               {/* Help Banner */}
               <div className="bg-primary-500/5 border border-primary-500/10 p-3 rounded-lg flex gap-2.5 text-[11px] text-primary-400">
                 <Info size={15} className="shrink-0 mt-0.5" />
