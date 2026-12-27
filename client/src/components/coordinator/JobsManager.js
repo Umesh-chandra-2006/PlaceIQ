@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import axios from '../../api/axios';
 import JobDetailsDrawer from '../shared/JobDetailsDrawer';
 import Pagination from '../shared/Pagination';
-import { Plus, Search, Trash2, Eye, EyeOff } from 'lucide-react';
+import { Plus, Search, Trash2, Eye, EyeOff, Send } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
@@ -30,7 +31,17 @@ const JobsManager = () => {
       await axios.put(`/jobs/${jobId}`, { status: newStatus });
       setJobs(jobs.map(j => j._id === jobId ? { ...j, status: newStatus } : j));
     } catch (error) {
-      alert("Failed to toggle status");
+      toast.error(error.response?.data?.error || "Failed to change the job's status.");
+    }
+  };
+
+  const broadcastJob = async (job) => {
+    if (!window.confirm(`Send a WhatsApp alert for ${job.company} – ${job.title} to all eligible students?`)) return;
+    try {
+      const { data } = await axios.post(`/jobs/${job._id}/broadcast`);
+      toast.success(data.message);
+    } catch (error) {
+      toast.error(error.response?.data?.error || "Failed to send the broadcast.");
     }
   };
 
@@ -183,6 +194,15 @@ const JobsManager = () => {
                     >
                       {job.status === 'active' ? <EyeOff size={15} /> : <Eye size={15} />}
                     </button>
+                    {isPaid && job.status === 'active' && (
+                      <button 
+                        onClick={() => broadcastJob(job)}
+                        title="Send WhatsApp alert to eligible students"
+                        className="p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 rounded transition-colors"
+                      >
+                        <Send size={15} />
+                      </button>
+                    )}
                     <button 
                       onClick={() => deleteJob(job._id)}
                       title="Delete Job"

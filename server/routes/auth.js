@@ -13,10 +13,41 @@ const { sendEmail, renderEmail } = require("../services/notify");
 const { validatePassword } = require("../utils/password");
 const { getClientOrigin } = require("../utils/clientOrigin");
 const cacheMiddleware = require("../middleware/cache");
+const { getLicence, getCollege } = require("../services/licence");
 
 // Coerce a user-supplied value to a plain string. Combined with the global
 // mongo-sanitizer this guarantees query fields can never be objects/operators.
 const asStr = (v) => (typeof v === "string" ? v : "");
+
+// New accounts are stored in lower case; older ones may not be.
+const findByEmail = async (raw) => {
+  const email = raw.trim();
+  return (await User.findOne({ email })) || User.findOne({ email: email.toLowerCase() });
+};
+
+/** What the client stores after signing in. */
+const buildSession = async (user) => {
+  const college = user.collegeId ? await College.findById(user.collegeId).lean() : null;
+  return {
+    _id: user._id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    collegeId: user.collegeId,
+    licence: college ? getLicence(college) : null,
+    hasCompletedTour: user.hasCompletedTour || false,
+    mustChangePassword: user.mustChangePassword || false,
+    isOnboarded: user.isOnboarded || false,
+    token: jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "24h" })
+  };
+};
+
+/** Hash and set a new password; this signs out every existing session. */
+const setPassword = async (user, password) => {
+  user.passwordHash = await bcrypt.hash(password, 10);
+  user.passwordChangedAt = new Date();
+  user.mustChangePassword = false;
+};
 
 
 // @route   POST /api/auth/login
@@ -24,7 +55,7 @@ router.post("/login", async (req, res) => {
   try {
     const email = asStr(req.body.email);
     const password = asStr(req.body.password);
-    const user = await User.findOne({ email });
+    const user = await findByEmail(email);
 
     if (user && (await bcrypt.compare(password, user.passwordHash))) {
       if (user.isActive === false) {
@@ -48,18 +79,7 @@ router.post("/login", async (req, res) => {
       user.lastLoginAt = new Date();
       await user.save();
 
-      res.json({
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        subRole: user.subRole,
-        collegeId: user.collegeId,
-        hasCompletedTour: user.hasCompletedTour || false,
-        mustChangePassword: user.mustChangePassword || false,
-        isOnboarded: user.isOnboarded || false,
-        token: jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "24h" })
-      });
+      res.json(await buildSession(user));
     } else {
       res.status(401).json({ error: "Invalid email or password" });
     }
@@ -123,25 +143,14 @@ router.post("/setup-complete", async (req, res) => {
     const passwordError = validatePassword(password);
     if (passwordError) return res.status(400).json({ error: passwordError });
 
-    const salt = await bcrypt.genSalt(10);
-    user.passwordHash = await bcrypt.hash(password, salt);
+    await setPassword(user, password);
     user.isSetup = true;
-    user.mustChangePassword = false;
     user.setupToken = undefined; // clear token
     user.setupTokenExpiresAt = undefined; // clear expiry
     
     await user.save();
 
-    res.json({
-      _id: user._id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      subRole: user.subRole,
-      collegeId: user.collegeId,
-      hasCompletedTour: user.hasCompletedTour || false,
-      token: jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "24h" })
-    });
+    res.json(await buildSession(user));
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "Failed to complete account setup." });
@@ -150,7 +159,9 @@ router.post("/setup-complete", async (req, res) => {
 
 // @route   GET /api/auth/me
 router.get("/me", protect, async (req, res) => {
-  res.json(req.user);
+  const user = typeof req.user.toJSON === "function" ? req.user.toJSON() : req.user;
+  const college = await getCollege(req);
+  res.json({ ...user, licence: college ? getLicence(college) : null });
 });
 
 // @route   GET /api/auth/college
@@ -158,9 +169,11 @@ router.get("/me", protect, async (req, res) => {
 router.get("/college", protect, cacheMiddleware(300), async (req, res) => {
   try {
     if (!req.user.collegeId) return res.status(400).json({ error: "No college associated" });
-    const college = await College.findById(req.user.collegeId);
+    const college = await College.findById(req.user.collegeId)
+      .select("name emailDomain departments cgpaScale aiReviewQuota licenceStatus licenceExpiresAt studentLimit").lean();
     if (!college) return res.status(404).json({ error: "College not found" });
-    res.json(college);
+    const { licenceStatus, licenceExpiresAt, studentLimit, ...visible } = college;
+    res.json({ ...visible, licence: getLicence({ licenceStatus, licenceExpiresAt, studentLimit }) });
   } catch (error) {
     res.status(500).json({ error: "Server error" });
   }
@@ -189,12 +202,12 @@ router.put("/change-password", protect, async (req, res) => {
     const passwordError = validatePassword(newPassword);
     if (passwordError) return res.status(400).json({ error: passwordError });
 
-    const salt = await bcrypt.genSalt(10);
-    user.passwordHash = await bcrypt.hash(newPassword, salt);
-    user.mustChangePassword = false;
+    await setPassword(user, newPassword);
     await user.save();
 
-    res.json({ message: "Password updated successfully." });
+    // Other devices are signed out; this one continues with a fresh token.
+    const { token } = await buildSession(user);
+    res.json({ message: "Password updated successfully.", token });
   } catch (error) {
     console.error("Change Password Error:", error);
     res.status(500).json({ error: "Server error during password change." });
@@ -210,7 +223,7 @@ router.post("/forgot-password", async (req, res) => {
       return res.status(400).json({ error: "Email is required." });
     }
 
-    const user = await User.findOne({ email });
+    const user = await findByEmail(email);
     if (!user) {
       return res.json({ message: "If an account exists with that email, a reset link has been sent." });
     }
@@ -263,11 +276,9 @@ router.post("/reset-password", async (req, res) => {
     const passwordError = validatePassword(password);
     if (passwordError) return res.status(400).json({ error: passwordError });
 
-    const salt = await bcrypt.genSalt(10);
-    user.passwordHash = await bcrypt.hash(password, salt);
+    await setPassword(user, password);
     user.resetPasswordToken = undefined;
     user.resetPasswordExpires = undefined;
-    user.mustChangePassword = false;
     if (!user.isSetup) user.isSetup = true;
 
     await user.save();

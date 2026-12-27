@@ -13,8 +13,7 @@ const ApplicantsTab = ({
   setNewRound,
   handleAddRoundSubmit,
   handleRoundStatusUpdate,
-  handleVerifyOffer,
-  getFileUrl
+  handleVerifyOffer
 }) => {
   const [localStages, setLocalStages] = useState({});
   const [localNotes, setLocalNotes] = useState({});
@@ -118,7 +117,6 @@ const ApplicantsTab = ({
               application={app}
               isStudent={false}
               onVerifyOffer={handleVerifyOffer}
-              getFileUrl={getFileUrl}
             />
           )}
         </div>

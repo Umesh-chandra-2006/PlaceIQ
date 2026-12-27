@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import axios from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { Upload, CheckCircle, Zap, Loader2, Edit, Save, X } from 'lucide-react';
-import { getFileUrl } from '../../utils/fileUtil';
+import { openPrivateFile } from '../../utils/fileUtil';
 
 const Profile = () => {
   const { updateUser } = useAuth();
@@ -356,14 +356,13 @@ const Profile = () => {
                 <p className="text-[10px] font-mono text-zinc-500">
                   Updated: {profile.resumeUpdatedAt && !isNaN(new Date(profile.resumeUpdatedAt)) ? new Date(profile.resumeUpdatedAt).toLocaleDateString() : 'N/A'}
                 </p>
-                <a
-                  href={getFileUrl(profile.resumeUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => openPrivateFile('resume', profile._id)}
                   className="text-xs text-primary-500 hover:text-primary-400 font-mono mt-2 block underline"
                 >
                   View Current PDF
-                </a>
+                </button>
               </div>
             ) : (
               <p className="text-sm text-red-400 mb-6 bg-red-950/20 p-3 rounded border border-red-900/30">No resume uploaded.</p>

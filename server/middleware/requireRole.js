@@ -8,11 +8,4 @@ const requireRole = (...roles) => (req, res, next) => {
   next();
 };
 
-const requirePaid = (req, res, next) => {
-  if (!req.user || req.user.subRole !== "coordinator_paid") {
-    return res.status(403).json({ error: "Upgrade to paid plan to access this feature" });
-  }
-  next();
-};
-
-module.exports = { requireRole, requirePaid };
+module.exports = { requireRole };

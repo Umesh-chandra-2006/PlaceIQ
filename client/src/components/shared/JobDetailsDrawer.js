@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import FocusTrap from 'focus-trap-react';
 import { X, Loader2, Zap, CheckCircle } from 'lucide-react';
 import axios from '../../api/axios';
-import { getFileUrl } from '../../utils/fileUtil';
 import JobOverviewTab from './JobOverviewTab';
 import ApplicantsTab from './ApplicantsTab';
 import InterviewRoundsPanel from './InterviewRoundsPanel';
@@ -304,7 +303,6 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
                     setCtcInput={setCtcInput}
                     uploadingOffer={uploadingOffer}
                     offerFileInputRef={offerFileInputRef}
-                    getFileUrl={getFileUrl}
                   />
                 </div>
               )}
@@ -322,7 +320,6 @@ const JobDetailsDrawer = ({ job, onClose, theme = "student", onApplySuccess }) =
               handleAddRoundSubmit={handleAddRoundSubmit}
               handleRoundStatusUpdate={handleRoundStatusUpdate}
               handleVerifyOffer={handleVerifyOffer}
-              getFileUrl={getFileUrl}
             />
           )}
         </div>

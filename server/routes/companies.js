@@ -9,6 +9,14 @@ const { requireRole } = require("../middleware/requireRole");
 const paginate = require("../middleware/paginate");
 const cacheMiddleware = require("../middleware/cache");
 
+// Recruiter contacts and CRM notes are for placement staff only.
+const forRole = (user, company) => {
+  if (user.role !== "student") return company;
+  const visible = company.toObject();
+  for (const field of ["contactPerson", "contactEmail", "contactPhone", "notes"]) delete visible[field];
+  return visible;
+};
+
 // @route   GET /api/companies
 router.get("/", protect, paginate(), cacheMiddleware(60), async (req, res) => {
   try {
@@ -28,7 +36,7 @@ router.get("/", protect, paginate(), cacheMiddleware(60), async (req, res) => {
       page: req.pagination.page,
       limit: req.pagination.limit,
       pages: Math.ceil(total / req.pagination.limit),
-      data: companies
+      data: companies.map(c => forRole(req.user, c))
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -72,7 +80,7 @@ router.get("/:id/intel", protect, async (req, res) => {
       return res.status(403).json({ error: "Forbidden: Access to this company's intel is restricted" });
     }
 
-    res.json(company);
+    res.json(forRole(req.user, company));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -85,8 +93,9 @@ router.put("/:id", protect, requireRole("coordinator"), async (req, res) => {
     const company = await Company.findById(req.params.id);
     if (!company) return res.status(404).json({ error: "Company not found" });
 
-    // Verify ownership if company is tied to a specific college
-    if (company.collegeId && company.collegeId.toString() !== req.user.collegeId.toString()) {
+    // Shared companies (no collegeId) are visible to every college, so no
+    // single college may edit them.
+    if (!company.collegeId || company.collegeId.toString() !== req.user.collegeId.toString()) {
       return res.status(403).json({ error: "Forbidden: Access denied to this company" });
     }
 

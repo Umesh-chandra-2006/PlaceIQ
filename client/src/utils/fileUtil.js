@@ -1,22 +1,28 @@
+import toast from 'react-hot-toast';
+import axios from '../api/axios';
+
 /**
- * Resolves local file paths or S3 absolute URLs to valid links.
- * Extracts backend host dynamically from REACT_APP_API_URL or defaults to localhost.
+ * Open a private PDF in a new tab. Files need the login token, so they are
+ * fetched through the API rather than linked to directly.
+ * kind: 'resume' (id = student id) or 'offer' (id = application id).
  */
-export const getFileUrl = (path) => {
-  if (!path) return '';
-  // If it's an S3 URL or external URL, return it as-is
-  if (path.startsWith('http://') || path.startsWith('https://')) {
-    return path;
+export const openPrivateFile = async (kind, id) => {
+  // Open the tab during the click itself; browsers block it after an await.
+  const tab = window.open('', '_blank');
+  try {
+    const { data } = await axios.get(`/files/${kind}/${id}`, { responseType: 'blob' });
+    const url = URL.createObjectURL(data);
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = url;
+    } else {
+      window.location.assign(url);
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 5 * 60 * 1000);
+  } catch (error) {
+    if (tab) tab.close();
+    toast.error(error.response?.status === 404
+      ? 'This file is no longer available. Please upload it again.'
+      : 'Could not open the file. Please try again.');
   }
-  
-  // Get API URL from environment
-  const apiUrl = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';
-  
-  // Strip trailing slash if present, then strip '/api'
-  const baseHost = apiUrl.replace(/\/+$/, '').replace(/\/api$/, '');
-  
-  // Ensure path starts with a slash
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  
-  return `${baseHost}${cleanPath}`;
 };

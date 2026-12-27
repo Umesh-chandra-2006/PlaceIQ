@@ -15,7 +15,10 @@ const { PLACEMENT_STATUSES, ACADEMIC_FIELDS } = require("../config/constants");
 const { parseAcademicInput, applyAcademicValues, isBlank } = require("../services/academics");
 const { issueInvite, sendInviteEmail, unusablePasswordHash } = require("../services/invite");
 const { isEmailConfigured } = require("../services/notify");
+const { parseAnnualPackage } = require("../services/placementReport");
 const { getClientOrigin } = require("../utils/clientOrigin");
+const { normalisePhone } = require("../utils/phone");
+const { studentLimitError } = require("../services/licence");
 
 const MAX_IMPORT_ROWS = 5000;
 
@@ -229,9 +232,15 @@ router.post("/:id/students", protect, requireRole("coordinator"), uploadCsv, asy
     const existingUsers = await User.find({ email: { $in: parsedRows.map(r => r.email) } });
     const existingMap = new Map(existingUsers.map(u => [u.email.toLowerCase(), u]));
 
+    // Check before anything is written, so a refused import changes nothing.
+    const newStudentCount = parsedRows.filter(r => !existingMap.has(r.email) && !isBlank(r.name)).length;
+    const limitError = await studentLimitError(college, newStudentCount);
+    if (limitError) return res.status(403).json({ error: limitError, code: "STUDENT_LIMIT" });
+
     const clientOrigin = getClientOrigin(req);
     const toCreate = [];
     const invites = [];
+    let invalidPhones = 0;
     const toAddToBatch = [];
     let updatedCount = 0;
 
@@ -256,10 +265,12 @@ router.post("/:id/students", protect, requireRole("coordinator"), uploadCsv, asy
         continue;
       }
 
+      const phone = normalisePhone(row.phone);
+      if (row.phone && !phone) invalidPhones++;
       const student = new User({
         name: row.name,
         email: row.email,
-        phone: row.phone || "",
+        phone: phone || "",
         passwordHash: unusablePasswordHash(),
         role: "student",
         isSetup: false,
@@ -299,6 +310,8 @@ router.post("/:id/students", protect, requireRole("coordinator"), uploadCsv, asy
     parts.push(`added ${newlyAdded.length} to the batch`);
     if (rowErrors.length) parts.push(`skipped ${rowErrors.length} row(s)`);
 
+    if (invalidPhones) parts.push(`left ${invalidPhones} invalid phone number(s) blank`);
+
     res.json({
       message: parts.join(", ") + ".",
       created: createdUsers.length,
@@ -337,6 +350,11 @@ router.post("/:id/students/single", protect, requireRole("coordinator"), async (
       return res.status(400).json({ error: `Student email must end with @${college.emailDomain}` });
     }
 
+    const cleanPhone = normalisePhone(phone);
+    if (phone && !cleanPhone) {
+      return res.status(400).json({ error: "Phone number must be a valid 10-digit number." });
+    }
+
     const userExists = await User.findOne({ email });
     if (userExists) {
       return res.status(400).json({ error: "A user with this email already exists." });
@@ -348,10 +366,13 @@ router.post("/:id/students/single", protect, requireRole("coordinator"), async (
     );
     if (errors.length) return res.status(400).json({ error: errors.join(" ") });
 
+    const limitError = await studentLimitError(college, 1);
+    if (limitError) return res.status(403).json({ error: limitError, code: "STUDENT_LIMIT" });
+
     const student = new User({
       name,
       email,
-      phone: phone || "",
+      phone: cleanPhone || "",
       passwordHash: unusablePasswordHash(),
       role: "student",
       isSetup: false,
@@ -394,8 +415,26 @@ router.put("/students/:id/academics", protect, requireRole("coordinator"), async
     if (req.body.name !== undefined && isBlank(req.body.name)) {
       errors.push("Name cannot be empty.");
     }
+
+    // Offers from outside PlaceIQ applications, used by the NAAC/NIRF reports.
+    // Omitted = unchanged; blank company = remove.
+    const PLACED = ["placed_on_campus", "placed_off_campus"];
+    const nextStatus = req.body.placementStatus ?? student.placementStatus;
+    let offers;
+    if (req.body.offer !== undefined) {
+      const company = String(req.body.offer?.company ?? "").trim().slice(0, 200);
+      const ctc = String(req.body.offer?.ctc ?? "").trim().slice(0, 50);
+      if (ctc && !company) errors.push("Enter the employer for this package.");
+      if (company && !PLACED.includes(nextStatus)) errors.push("Set the outcome to placed before adding an employer.");
+      if (ctc && parseAnnualPackage(ctc) === null) errors.push("Enter the package like \"6.5 LPA\" or \"650000\".");
+      offers = company ? [{ company, ctc, offeredAt: new Date(), isAccepted: true }] : [];
+    } else if (!PLACED.includes(nextStatus) && student.offers.length > 0) {
+      offers = []; // otherwise the reports would still count the student as placed
+    }
     if (errors.length) return res.status(400).json({ error: errors.join(" ") });
 
+    const offerText = () => student.offers.map(o => `${o.company} (${o.ctc || "no CTC"})`).join(", ");
+    const offersBefore = offerText();
     const before = {};
     for (const field of [...ACADEMIC_FIELDS, "name", "placementStatus"]) before[field] = student[field];
 
@@ -403,14 +442,16 @@ router.put("/students/:id/academics", protect, requireRole("coordinator"), async
     if (req.body.name !== undefined) student.name = String(req.body.name).trim();
     if (req.body.placementStatus !== undefined) {
       student.placementStatus = req.body.placementStatus;
-      student.isPlaced = ["placed_on_campus", "placed_off_campus"].includes(req.body.placementStatus);
+      student.isPlaced = PLACED.includes(req.body.placementStatus);
     }
+    if (offers) student.offers = offers;
     await student.save();
 
     const changes = {};
     for (const [field, oldValue] of Object.entries(before)) {
       if (String(oldValue ?? "") !== String(student[field] ?? "")) changes[field] = { from: oldValue, to: student[field] };
     }
+    if (offersBefore !== offerText()) changes.offer = { from: offersBefore, to: offerText() };
     await logAudit(req, "UPDATE_STUDENT_ACADEMICS", "User", student._id, changes);
 
     res.json(student);
@@ -427,6 +468,11 @@ router.put("/students/:id/status", protect, requireRole("coordinator"), async (r
     const student = await User.findOne({ _id: req.params.id, collegeId: req.user.collegeId, role: "student" });
     if (!student) return res.status(404).json({ error: "Student not found" });
 
+    if (student.isActive === false) {
+      const college = await College.findById(req.user.collegeId);
+      const limitError = college && await studentLimitError(college, 1);
+      if (limitError) return res.status(403).json({ error: limitError, code: "STUDENT_LIMIT" });
+    }
     student.isActive = !student.isActive;
     await student.save();
 

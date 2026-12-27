@@ -10,15 +10,33 @@ const User = require("../models/User");
 const { protect } = require("../middleware/auth");
 const { enforceOnboarding } = require("../middleware/onboarded");
 const { requirePasswordChanged } = require("../middleware/requirePasswordChanged");
+const { requireRole } = require("../middleware/requireRole");
+const { normalisePhone } = require("../utils/phone");
 const rateLimit = require("express-rate-limit");
+
+const byUser = (req) => String(req.user._id);
 
 const resumeRewriteLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 3,
+  keyGenerator: byUser,
   message: { error: "Too many optimization requests. Please wait 5 minutes." },
   standardHeaders: true,
   legacyHeaders: false,
 });
+
+// Each compile starts a TeX process.
+const compileLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: byUser,
+  message: { error: "Too many compile requests. Please wait a minute." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const MAX_PDF_BYTES = 5 * 1024 * 1024;
+const isPdf = (buffer) => buffer.subarray(0, 1024).includes("%PDF-");
 
 const { uploadFile } = require("../services/storageService");
 const {
@@ -51,14 +69,6 @@ const parseSkills = (skills) =>
     .filter(Boolean)
     .slice(0, 50);
 
-/** Accepts "98765 43210", "+91 98765-43210", "919876543210"; returns 10 digits or null. */
-const normalisePhone = (phone) => {
-  let digits = String(phone).replace(/\D/g, "");
-  if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
-  if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
-  return /^\d{10}$/.test(digits) ? digits : null;
-};
-
 // Use memory storage to process PDF buffer in memory
 const storage = multer.memoryStorage();
 
@@ -71,7 +81,7 @@ const upload = multer({
     cb(null, true);
   },
   limits: {
-    fileSize: 5 * 1024 * 1024 // 5MB
+    fileSize: MAX_PDF_BYTES
   }
 });
 
@@ -124,7 +134,7 @@ router.post("/onboard", protect, requirePasswordChanged, uploadSingleResume, asy
     // Process resume if uploaded
     if (req.file) {
       // The mimetype is client-supplied, so check the file signature too.
-      if (!req.file.buffer.subarray(0, 1024).includes("%PDF-")) {
+      if (!isPdf(req.file.buffer)) {
         return res.status(400).json({ error: "That file isn't a valid PDF. Please upload your résumé as a PDF." });
       }
 
@@ -138,7 +148,6 @@ router.post("/onboard", protect, requirePasswordChanged, uploadSingleResume, asy
         console.warn(`Resume text extraction failed for ${user.email}: ${parseErr.message}`);
       }
       user.resumeText = resumeText;
-
 
       // Upload using storage service
       const fileUrl = await uploadFile(req.file.buffer, req.file.originalname, "resume", user._id);
@@ -358,7 +367,11 @@ function isSafeLatex(source) {
     "\\write",
     "\\run",
     "\\sys_shell_now",
-    "\\immediate"
+    "\\immediate",
+    "\\catcode",
+    "\\csname",
+    "\\directlua",
+    "^^" // character escapes that could spell out any of the above
   ];
   const sourceLower = source.toLowerCase();
   for (const kw of forbiddenKeywords) {
@@ -389,7 +402,7 @@ router.get("/resume/source", protect, async (req, res) => {
 });
 
 // POST /api/students/resume/compile
-router.post("/resume/compile", protect, async (req, res) => {
+router.post("/resume/compile", protect, requireRole("student"), compileLimiter, async (req, res) => {
   try {
     const { latexSource } = req.body;
     if (!latexSource) return res.status(400).json({ error: "No LaTeX source provided." });
@@ -413,7 +426,7 @@ router.post("/resume/compile", protect, async (req, res) => {
 });
 
 // POST /api/students/resume/save
-router.post("/resume/save", protect, async (req, res) => {
+router.post("/resume/save", protect, requireRole("student"), compileLimiter, async (req, res) => {
   try {
     const { latexSource } = req.body;
     if (!latexSource) return res.status(400).json({ error: "No LaTeX source provided." });
@@ -428,6 +441,17 @@ router.post("/resume/save", protect, async (req, res) => {
     }
 
     const { buffer, fallback } = await compileLatex(latexSource, user.name);
+
+    // The fallback is only an on-screen preview. Keep the student's source, but
+    // never publish it as the résumé recruiters see.
+    if (fallback) {
+      user.latexResumeSource = latexSource;
+      await user.save();
+      return res.status(422).json({
+        error: "Your LaTeX was saved, but it couldn't be compiled into a PDF, so your published résumé hasn't changed. Check for LaTeX errors or use the form editor.",
+        code: "LATEX_NOT_COMPILED"
+      });
+    }
 
     // Save PDF using existing storage service uploadFile
     const fileUrl = await uploadFile(buffer, "resume.pdf", "resume", user._id);
@@ -450,8 +474,7 @@ router.post("/resume/save", protect, async (req, res) => {
 
     res.json({
       message: "Resume compiled and saved successfully.",
-      resumeUrl: fileUrl,
-      fallback
+      resumeUrl: fileUrl
     });
   } catch (error) {
     console.error("Save resume endpoint error:", error);
@@ -512,15 +535,19 @@ router.post("/resume/data", protect, async (req, res) => {
       return res.status(403).json({ error: "Only students can save resume data." });
     }
 
+    let pdf = null;
+    if (pdfBase64) {
+      pdf = Buffer.from(String(pdfBase64), "base64");
+      if (!isPdf(pdf)) return res.status(400).json({ error: "The résumé file isn't a valid PDF." });
+      if (pdf.length > MAX_PDF_BYTES) return res.status(413).json({ error: "The résumé PDF must be smaller than 5 MB." });
+    }
+
     user.resumeData = resumeData;
     user.resumeText = convertResumeDataToText(resumeData);
     user.resumeUpdatedAt = Date.now();
 
-    // If PDF base64 is provided, decode and save to file storage
-    if (pdfBase64) {
-      const buffer = Buffer.from(pdfBase64, "base64");
-      const fileUrl = await uploadFile(buffer, "resume.pdf", "resume", user._id);
-      user.resumeUrl = fileUrl;
+    if (pdf) {
+      user.resumeUrl = await uploadFile(pdf, "resume.pdf", "resume", user._id);
     }
 
     await user.save();

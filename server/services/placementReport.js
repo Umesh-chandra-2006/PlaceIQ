@@ -194,8 +194,17 @@ const NIRF_HEADERS = [
   "Academic year (graduating)", "Department / Programme", "No. of students graduating",
   "No. of students placed", "Placement %", "Median salary of placed graduates (INR p.a.)",
   "Highest salary (INR p.a.)", "Average salary (INR p.a.)", "Placed students with salary recorded",
-  "No. of students selected for higher studies", "Opted out", "Not placed"
+  "No. of students selected for higher studies", "Opted out", "Not placed",
+  "Sanctioned intake", "Students admitted (first year)", "Lateral entry admissions"
 ];
+
+const INTAKE_FIELDS = ["sanctioned", "admitted", "lateral"];
+
+/** Sum the intake entries that match; blank where nothing was entered. */
+const intakeCells = (entries) => INTAKE_FIELDS.map(field => {
+  const values = entries.map(e => e[field]).filter(v => v !== undefined && v !== null);
+  return values.length ? values.reduce((a, b) => a + b, 0) : "";
+});
 
 const summarise = (records) => {
   const placed = records.filter(r => r.outcome === "placed");
@@ -214,7 +223,9 @@ const summarise = (records) => {
   };
 };
 
-const nirfRows = (records) => {
+/** intake: College.intake entries ({ year, department, sanctioned, admitted, lateral }). */
+const nirfRows = (records, intake = []) => {
+  const sameDept = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
   const byYear = new Map();
   for (const r of records) {
     const year = r.gradYear || "Unspecified";
@@ -232,12 +243,13 @@ const nirfRows = (records) => {
       byDept.get(r.department).push(r);
     }
     const label = year === "Unspecified" ? "Unspecified" : academicYearLabel(year);
-    const toRow = (dept, recs) => {
+    const yearIntake = intake.filter(e => e.year === year);
+    const toRow = (dept, recs, entries) => {
       const s = summarise(recs);
-      return [label, dept, s.total, s.placed, s.placementPct, s.median ?? "", s.highest ?? "", s.average ?? "", s.withSalary, s.higherStudies, s.optedOut, s.notPlaced];
+      return [label, dept, s.total, s.placed, s.placementPct, s.median ?? "", s.highest ?? "", s.average ?? "", s.withSalary, s.higherStudies, s.optedOut, s.notPlaced, ...intakeCells(entries)];
     };
-    [...byDept.keys()].sort().forEach(dept => rows.push(toRow(dept, byDept.get(dept))));
-    rows.push(toRow("All departments", yearRecords));
+    [...byDept.keys()].sort().forEach(dept => rows.push(toRow(dept, byDept.get(dept), yearIntake.filter(e => sameDept(e.department, dept)))));
+    rows.push(toRow("All departments", yearRecords, yearIntake));
   }
   return rows;
 };

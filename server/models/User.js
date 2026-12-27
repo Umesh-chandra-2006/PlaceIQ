@@ -10,7 +10,6 @@ const userSchema = new mongoose.Schema({
   phone: String,
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ["superadmin", "admin", "coordinator", "student"], required: true },
-  subRole: { type: String, enum: ["coordinator_free", "coordinator_paid", null], default: null },
   collegeId: { type: mongoose.Schema.Types.ObjectId, ref: "College" },
   branch: String,
   department: String,
@@ -30,6 +29,7 @@ const userSchema = new mongoose.Schema({
   resumeUpdatedAt: Date,
   isOnboarded: { type: Boolean, default: false },
   isSetup: { type: Boolean, default: false },
+  passwordChangedAt: Date, // sessions issued before this are rejected
   mustChangePassword: { type: Boolean, default: false },
   // Academic fields set by a coordinator (CSV import or manual edit). Students
   // can't overwrite these; see config/constants.js ACADEMIC_FIELDS.

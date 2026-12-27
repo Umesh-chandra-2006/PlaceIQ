@@ -6,10 +6,14 @@ const router = express.Router();
 const Job = require("../models/Job");
 const User = require("../models/User");
 const { protect } = require("../middleware/auth");
-const { requireRole, requirePaid } = require("../middleware/requireRole");
+const { requireRole } = require("../middleware/requireRole");
+const { getLicence, getCollege, requireFeature } = require("../services/licence");
 const { summariseJD } = require("../services/summarise");
 const { scrapeUnstop } = require("../services/scraper");
-const { broadcastJob } = require("../services/broadcast");
+const { broadcastJob, isWhatsAppConfigured } = require("../services/broadcast");
+const { toE164 } = require("../utils/phone");
+const Batch = require("../models/Batch");
+const Notification = require("../models/Notification");
 const { calculateRuleBasedScore, performAiReview } = require("../services/ats");
 const AtsScore = require("../models/AtsScore");
 const College = require("../models/College");
@@ -18,14 +22,26 @@ const { enforceOnboarding } = require("../middleware/onboarded");
 const { logAudit } = require("../middleware/auditLogger");
 const { isEligible } = require("../services/eligibility");
 
+/** Error message if one more active job would exceed the plan's limit, else null. */
+const activeJobLimitError = async (req) => {
+  const { activeJobLimit } = getLicence(await getCollege(req));
+  if (activeJobLimit === null) return null;
+  const activeCount = await Job.countDocuments({ collegeId: req.user.collegeId, status: "active" });
+  return activeCount < activeJobLimit
+    ? null
+    : `Free tier limit reached (${activeJobLimit} active jobs). Close a job or upgrade to post more.`;
+};
+
 // @route   GET /api/jobs
 router.get("/", protect, paginate(), async (req, res) => {
   try {
     let query = { collegeId: req.user.collegeId };
+    // Escaped: user input is not a regex
+    const search = req.query.search ? String(req.query.search).slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
 
     // Add search functionality
-    if (req.query.search) {
-      const searchRegex = { $regex: req.query.search, $options: "i" };
+    if (search) {
+      const searchRegex = { $regex: search, $options: "i" };
       query.$or = [
         { title: searchRegex },
         { company: searchRegex },
@@ -42,14 +58,13 @@ router.get("/", protect, paginate(), async (req, res) => {
       const student = await User.findById(req.user._id);
       if (!student) return res.status(404).json({ error: "Student profile not found" });
 
-      const Batch = require("../models/Batch");
       const studentBatches = await Batch.find({ studentIds: student._id }).select("_id");
       const batchIds = studentBatches.map(b => b._id);
 
       // Reset query back to just collegeId and status for Javascript filtering
       query = { collegeId: req.user.collegeId, status: "active" };
-      if (req.query.search) {
-        const searchRegex = { $regex: req.query.search, $options: "i" };
+      if (search) {
+        const searchRegex = { $regex: search, $options: "i" };
         query.$or = [
           { title: searchRegex },
           { company: searchRegex },
@@ -109,15 +124,9 @@ router.get("/", protect, paginate(), async (req, res) => {
 // @route   POST /api/jobs
 router.post("/", protect, requireRole("coordinator"), async (req, res) => {
   try {
-    // Free tier check
-    if (req.user.subRole === "coordinator_free") {
-      const activeCount = await Job.countDocuments({ 
-        collegeId: req.user.collegeId, 
-        status: "active" 
-      });
-      if (activeCount >= 5) {
-        return res.status(403).json({ error: "Free tier limit reached (5 active jobs). Upgrade to post more." });
-      }
+    if (req.body.status === "active") {
+      const limitError = await activeJobLimitError(req);
+      if (limitError) return res.status(403).json({ error: limitError, code: "LICENCE_REQUIRED" });
     }
 
     // Whitelist client-settable fields; never let the client set server-managed
@@ -162,7 +171,7 @@ router.post("/:id/summarise", protect, requireRole("coordinator"), async (req, r
 });
 
 // @route   POST /api/jobs/scrape
-router.post("/scrape", protect, requireRole("coordinator"), requirePaid, async (req, res) => {
+router.post("/scrape", protect, requireRole("coordinator"), requireFeature("jobScraping"), async (req, res) => {
   try {
     const { url } = req.body;
     
@@ -208,26 +217,54 @@ router.post("/scrape", protect, requireRole("coordinator"), requirePaid, async (
 });
 
 // @route   POST /api/jobs/:id/broadcast
-router.post("/:id/broadcast", protect, requireRole("coordinator"), requirePaid, async (req, res) => {
+router.post("/:id/broadcast", protect, requireRole("coordinator"), requireFeature("whatsapp"), async (req, res) => {
   try {
     const job = await Job.findOne({ _id: req.params.id, collegeId: req.user.collegeId });
     if (!job) return res.status(404).json({ error: "Job not found" });
 
-    const students = await User.find({ 
-      collegeId: req.user.collegeId, 
-      role: "student",
-      // Optional: filter by eligibility
-    });
-
-    // Use the newly added phone field from User model
-    const phoneNumbers = students.map(s => s.phone).filter(p => !!p);
-    
-    if (phoneNumbers.length === 0) {
-      return res.status(400).json({ error: "No students with phone numbers found for broadcast" });
+    if (job.status !== "active") {
+      return res.status(400).json({ error: "Only active jobs can be broadcast." });
+    }
+    if (!isWhatsAppConfigured()) {
+      return res.status(503).json({ error: "WhatsApp is not configured on the server." });
     }
 
-    await broadcastJob(phoneNumbers, job);
-    res.json({ message: "Broadcast initiated" });
+    const [students, batches] = await Promise.all([
+      User.find({ collegeId: req.user.collegeId, role: "student", isActive: { $ne: false } }).select("-resumeText -resumeData -latexResumeSource"),
+      Batch.find({ collegeId: req.user.collegeId }).select("studentIds")
+    ]);
+    const batchIdsByStudent = new Map();
+    for (const batch of batches) {
+      for (const sid of batch.studentIds) {
+        const key = String(sid);
+        if (!batchIdsByStudent.has(key)) batchIdsByStudent.set(key, []);
+        batchIdsByStudent.get(key).push(batch._id);
+      }
+    }
+
+    const eligible = students.filter(s => isEligible(s, job, batchIdsByStudent.get(String(s._id)) || []));
+    const phoneNumbers = [...new Set(eligible.map(s => toE164(s.phone)).filter(Boolean))];
+    if (phoneNumbers.length === 0) {
+      return res.status(400).json({ error: "No eligible students with a valid phone number." });
+    }
+
+    await logAudit(req, "BROADCAST_JOB", "Job", job._id, { eligible: eligible.length, recipients: phoneNumbers.length });
+    res.status(202).json({
+      message: `Sending to ${phoneNumbers.length} of ${eligible.length} eligible student(s). You'll get a notification when it finishes.`,
+      eligible: eligible.length,
+      recipients: phoneNumbers.length
+    });
+
+    // Large batches outlast an HTTP request, so report the outcome in-app.
+    broadcastJob(phoneNumbers, job)
+      .then(({ sent, failed }) => Notification.create({
+        userId: req.user._id,
+        collegeId: req.user.collegeId,
+        title: "WhatsApp broadcast finished",
+        message: `${job.company} – ${job.title}: ${sent} accepted for delivery, ${failed} failed.`,
+        type: "general"
+      }))
+      .catch(err => console.error("Broadcast failed:", err.message));
   } catch (error) {
     console.error("API Error:", error);
     res.status(500).json({ error: "An internal server error occurred" });
@@ -304,6 +341,11 @@ router.put("/:id", protect, requireRole("coordinator"), async (req, res) => {
   try {
     const job = await Job.findOne({ _id: req.params.id, collegeId: req.user.collegeId });
     if (!job) return res.status(404).json({ error: "Job not found" });
+
+    if (req.body.status === "active" && job.status !== "active") {
+      const limitError = await activeJobLimitError(req);
+      if (limitError) return res.status(403).json({ error: limitError, code: "LICENCE_REQUIRED" });
+    }
 
     // Update fields allowed
     const fieldsToUpdate = [

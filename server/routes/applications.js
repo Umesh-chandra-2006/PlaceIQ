@@ -8,7 +8,9 @@ const Job = require("../models/Job");
 const User = require("../models/User");
 const { protect } = require("../middleware/auth");
 const { requireRole } = require("../middleware/requireRole");
+const Batch = require("../models/Batch");
 const { calculateRuleBasedScore } = require("../services/ats");
+const { isEligible } = require("../services/eligibility");
 
 const paginate = require("../middleware/paginate");
 const { enforceOnboarding } = require("../middleware/onboarded");
@@ -64,6 +66,18 @@ router.post("/", protect, requirePasswordChanged, enforceOnboarding, requireRole
 
     if (job.collegeId.toString() !== req.user.collegeId.toString()) {
       return res.status(403).json({ error: "Access denied: Job belongs to another college" });
+    }
+
+    // The feed hides these jobs, but the API must enforce the same rules.
+    if (job.status !== "active" || (job.deadline && job.deadline < new Date())) {
+      return res.status(403).json({ error: "Applications for this job are closed.", code: "JOB_CLOSED" });
+    }
+    const batches = await Batch.find({ studentIds: req.user._id, collegeId: req.user.collegeId }).select("_id");
+    if (!isEligible(req.user, job, batches.map(b => b._id))) {
+      return res.status(403).json({
+        error: "You don't meet the eligibility criteria for this job. Contact your placement coordinator if your record is wrong.",
+        code: "NOT_ELIGIBLE"
+      });
     }
 
     const matchScore = calculateRuleBasedScore(req.user.resumeText, job.description);

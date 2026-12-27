@@ -520,20 +520,21 @@ const ResumeBuilder = () => {
     if (!blob) return;
     setSaving(true);
     try {
-      const reader = new FileReader();
-      reader.readAsDataURL(blob);
-      reader.onloadend = async () => {
-        const base64data = reader.result.split(',')[1];
-        await axios.post('/students/resume/data', {
-          resumeData,
-          pdfBase64: base64data
-        });
-        toast.success("Resume saved and published to profile!");
-        setSaveStatus('Auto-saved');
-        setLastSavedTime(new Date());
-      };
+      const base64data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      await axios.post('/students/resume/data', {
+        resumeData,
+        pdfBase64: base64data
+      });
+      toast.success("Resume saved and published to profile!");
+      setSaveStatus('Auto-saved');
+      setLastSavedTime(new Date());
     } catch (err) {
-      toast.error("Failed to save resume.");
+      toast.error(err.response?.data?.error || "Failed to save resume.");
     } finally {
       setSaving(false);
     }
@@ -547,7 +548,7 @@ const ResumeBuilder = () => {
       toast.success("LaTeX source code and PDF published!");
       if (codePdfUrl) compileLatexCode();
     } catch (err) {
-      toast.error("Failed to save LaTeX resume.");
+      toast.error(err.response?.data?.error || "Failed to save LaTeX resume.", { duration: 8000 });
     } finally {
       setSaving(false);
     }
