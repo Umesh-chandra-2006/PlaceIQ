@@ -70,6 +70,8 @@ const Batches = () => {
   // Sidebar & Dropdown UI states
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [activeDropdown, setActiveDropdown] = useState(null);
+  // The row menu is positioned against the viewport so the table's scroll box can't clip it.
+  const [menuPos, setMenuPos] = useState(null);
 
   // Pagination states
   const [page, setPage] = useState(1);
@@ -323,7 +325,7 @@ const Batches = () => {
 
             {(importResult || rowInvite) && (
               <div className="px-4 py-3 border-b border-zinc-800 space-y-2">
-                {rowInvite && <InviteNotice info={rowInvite} onDismiss={() => setRowInvite(null)} />}
+                {rowInvite && <InviteNotice key={rowInvite.link} info={rowInvite} onDismiss={() => setRowInvite(null)} />}
                 {importResult && (
                   <div className={`p-3 rounded text-xs leading-relaxed border ${importResult.error ? 'bg-red-500/10 border-red-500/30 text-red-400' : 'bg-zinc-900 border-zinc-800 text-zinc-300'}`}>
                     <div className="flex justify-between items-start gap-2">
@@ -435,6 +437,12 @@ const Batches = () => {
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const openUp = window.innerHeight - rect.bottom < 200;
+                                  setMenuPos({
+                                    right: window.innerWidth - rect.right,
+                                    ...(openUp ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 })
+                                  });
                                   setActiveDropdown(activeDropdown === student._id ? null : student._id);
                                 }}
                                 className="p-1 rounded hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200 transition-colors"
@@ -451,7 +459,7 @@ const Batches = () => {
                                       setActiveDropdown(null);
                                     }}
                                   />
-                                  <div className="absolute right-0 mt-1 w-48 bg-zinc-900 border border-zinc-800 rounded-lg shadow-xl z-20 overflow-hidden text-xs text-zinc-350 text-left font-sans">
+                                  <div style={menuPos} className="fixed w-48 bg-zinc-900 border border-zinc-800 rounded-lg shadow-xl z-20 overflow-hidden text-xs text-zinc-350 text-left font-sans">
                                     <button
                                       onClick={() => {
                                         setSelectedStudent(student);

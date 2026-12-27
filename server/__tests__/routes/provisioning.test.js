@@ -210,6 +210,39 @@ describe("Student provisioning, invites and academic records", () => {
       expect(saved.isOnboarded).toBe(true);
     });
 
+    describe("résumé upload during onboarding", () => {
+      const onboardWith = async (buffer) => {
+        const fresh = await User.create({
+          name: "Fresh", email: "fresh@test.edu", passwordHash: "x", role: "student", collegeId,
+          isSetup: true, isOnboarded: false, cgpa: 8.0, department: "CSE", rollNumber: "21CS099",
+          verifiedFields: ["cgpa", "department", "rollNumber"]
+        });
+        asStudent(fresh);
+        const res = await request(app)
+          .post("/api/students/onboard")
+          .attach("resume", buffer, { filename: "resume.pdf", contentType: "application/pdf" });
+        return { res, saved: await User.findById(fresh._id) };
+      };
+
+      it("still onboards the student when the PDF's text can't be extracted", async () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+        const { res, saved } = await onboardWith(Buffer.from("%PDF-1.4\nnot a parseable body\n%%EOF"));
+        warn.mockRestore();
+
+        expect(res.statusCode).toBe(200);
+        expect(saved.isOnboarded).toBe(true);
+        expect(saved.resumeUrl).toBe("http://mockurl.com/resume.pdf");
+        expect(saved.resumeText).toBe("");
+      });
+
+      it("rejects a file that isn't really a PDF", async () => {
+        const { res, saved } = await onboardWith(Buffer.from("PK\u0003\u0004 pretending to be a pdf"));
+        expect(res.statusCode).toBe(400);
+        expect(saved.isOnboarded).toBe(false);
+        expect(saved.resumeUrl).toBeUndefined();
+      });
+    });
+
     it("lets coordinators correct academics, marking fields verified and auditing the change", async () => {
       mockUser = coordinator();
       const res = await request(app)

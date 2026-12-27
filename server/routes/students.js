@@ -123,10 +123,23 @@ router.post("/onboard", protect, requirePasswordChanged, uploadSingleResume, asy
 
     // Process resume if uploaded
     if (req.file) {
-      // Parse PDF text from in-memory buffer
-      const pdfData = await pdfParse(req.file.buffer);
-      user.resumeText = pdfData.text;
-      
+      // The mimetype is client-supplied, so check the file signature too.
+      if (!req.file.buffer.subarray(0, 1024).includes("%PDF-")) {
+        return res.status(400).json({ error: "That file isn't a valid PDF. Please upload your résumé as a PDF." });
+      }
+
+      // Text extraction feeds ATS matching and is best-effort: pdf-parse can't
+      // read every valid PDF, and that must not block a student from onboarding.
+      let resumeText = "";
+      try {
+        const pdfData = await pdfParse(req.file.buffer);
+        resumeText = pdfData.text || "";
+      } catch (parseErr) {
+        console.warn(`Resume text extraction failed for ${user.email}: ${parseErr.message}`);
+      }
+      user.resumeText = resumeText;
+
+
       // Upload using storage service
       const fileUrl = await uploadFile(req.file.buffer, req.file.originalname, "resume", user._id);
       user.resumeUrl = fileUrl;

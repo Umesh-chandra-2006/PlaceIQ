@@ -22,9 +22,9 @@ Turn PlaceIQ into a product that real college Training & Placement Officers (TPO
 
 ## Verification status (end of last session)
 
-- Server: `cd server && npm test`: **155/155 tests pass, 18 suites**. `npx eslint .` is clean.
-- Client: eslint clean; `CI=true npm run build` succeeds.
-- **Not yet done:** manual click-through of the new UI in a browser. Do this before deploying.
+- Server: `cd server && npm test`: **157/157 tests pass, 18 suites**. `npx eslint .` is clean.
+- Client: the dev server (`npm start`, which runs the eslint plugin) recompiled with no warnings after the session 2 change. Standalone `npx eslint` hung on this machine and `CI=true npm run build` was not re-run in session 2; run the build before deploying.
+- **Browser click-through done (session 2, 2026-10-11)**: see "Click-through results" below. Run against an in-memory MongoDB with email disabled, so real SMTP delivery and the Atlas data are still untested.
 
 ---
 
@@ -83,15 +83,45 @@ Turn PlaceIQ into a product that real college Training & Placement Officers (TPO
   - strips legacy fake résumé content
   - lists students who should re-save their résumé PDF
 
+### Click-through results (session 2)
+
+Walked the whole pilot flow in a headless Chromium (Playwright) as a coordinator and two students: CSV import (with a bad row) → invite link + Copy → activation (bad token, short/mismatched password, link reuse) → onboarding with locked and unlocked fields → student profile lock (UI and direct API) → coordinator academic edit and placement outcome → CSV re-import updating an existing student → NAAC and NIRF downloads. Everything works after these fixes:
+
+- **Résumé upload could block onboarding with a 500.** `pdf-parse` throws on some valid PDFs (including pdfkit-generated ones, i.e. PlaceIQ's own fallback résumé PDFs). `POST /api/students/onboard` now treats text extraction as best-effort (empty `resumeText` on failure) and rejects files without a `%PDF-` signature with a 400. Two tests added in `provisioning.test.js`.
+- **Row actions menu was clipped** by the roster table's scroll box, hiding "Edit Academic Record" / "Send Invite" on the last rows. It is now positioned against the viewport (`Batches.js`).
+- **Stale "Copied" label** when a second invite link replaced the first (`InviteNotice` is now keyed by link).
+
+Observed, not changed:
+
+- **Accreditation reports are only reachable by paid coordinators.** The card lives on `/coordinator/analytics`, and the sidebar shows that link only for `coordinator_paid`. Neither the page nor the export API is gated, so it is purely a hidden link. For the pilot, create the college with licence status "paid", or decide to show the link to everyone.
+- Reports group by the `Department` CSV column, the dashboard chart by `Branch`. A CSV with `Department = CSE-A` produces a "CSE-A" programme in NAAC/NIRF. Tell the TPO to put the programme (e.g. CSE) in Department and the section in Section.
+- "Send Invite" issues a new token each time, so a previously shared link stops working. The menu label only becomes "Resend Invite" once an email was actually sent.
+- A coordinator can mark a student "placed" in the academic record modal, but there is no place there to enter employer or CTC, so that student's NAAC row has blank employer and package columns. Those only fill from offers on applications.
+- Overview "Unplaced Students" counts higher-studies students as unplaced.
+- Validation messages on `/setup-account`, onboarding and profile use browser `alert()`.
+- At 1366 px width the roster table is slightly wider than its panel and scrolls horizontally.
+
+How to repeat it: the Chrome extension was not connected, so the run used Python Playwright (`python -m playwright`, already installed) against `npm start` in `client/` and a small launcher that starts `server/index.js` on a `mongodb-memory-server` URI with the SMTP/EMAIL/TWILIO variables blanked. **`server/.env` points at the Atlas cluster and has Gmail credentials, so never run a click-through with plain `npm run dev`.**
+
 ---
 
 ## Deployment checklist (not yet done in production)
 
 1. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, `CLIENT_URL` on Render. Verify SPF/DKIM for the sending domain.
 2. `cd server && npm run migrate:legacy` (dry run): review the output, then `npm run migrate:legacy -- --apply`.
-3. Click through: CSV import → invite link → activation → onboarding (locked fields) → coordinator edit → NAAC/NIRF download.
+3. Create the pilot college as "paid" (or un-hide the Analytics link) so the TPO can reach the accreditation reports.
+4. Smoke-test in production: import one real student, confirm the invite email arrives, activate, and download both reports. The local click-through (session 2) did not cover email delivery.
+
+## Working tree state (end of session 2, 2026-10-11)
+
+Branch `feat/pilot-readiness`, last commit `7c60a13`, not pushed. **Session 2's changes are uncommitted**: `client/src/components/coordinator/Batches.js`, `server/routes/students.js`, `server/__tests__/routes/provisioning.test.js`, `progress.md`. Review `git diff`, run `CI=true npm run build` in `client/`, then commit.
 
 ## Known gaps / next steps
+
+- **Decide on report access for free coordinators** (see "Observed, not changed"): show the Analytics link to everyone, or make the pilot college paid.
+- Let coordinators record employer and CTC when marking a student placed manually, so NAAC rows aren't blank.
+- Replace `alert()` validation on `/setup-account`, onboarding and profile with inline messages.
+- Fix the roster table's horizontal overflow at 1366 px.
 
 - **Rotate API keys.** `server/scratch/test-keys.js` (git-ignored, never committed) contains Groq/Gemini keys. Rotate them, then delete the file.
 - NIRF intake/admission numbers aren't tracked; TPOs must fill those columns manually. Consider adding intake per batch.
@@ -105,5 +135,7 @@ Turn PlaceIQ into a product that real college Training & Placement Officers (TPO
 ## Conventions / gotchas for future sessions
 
 - Windows repo with **CRLF** line endings in many files. When scripting edits, normalise `\r\n` and restore it on write.
+- PowerShell 5.1 `Set-Content -Encoding utf8` writes a BOM; use `[IO.File]::WriteAllText` with a BOM-less encoding when scripting edits.
+- The CRA dev server takes several minutes to compile on this machine, and Playwright's `networkidle` never fires against it; wait on selectors instead.
 - Tests use mongodb-memory-server. The first run downloads a MongoDB binary and can time out; just re-run.
 - Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
